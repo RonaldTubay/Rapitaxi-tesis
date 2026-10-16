@@ -211,12 +211,15 @@ class SocioPortalController extends Controller
 
     // 2. Actualizar solo mis datos de contacto. Nombre, cedula y estado de
     // afiliacion los sigue controlando unicamente el staff.
+    // El telefono es opcional, igual que en el alta que hace el staff: si fuera
+    // obligatorio aqui, un socio registrado sin ese dato no podria corregir su
+    // correo ni su direccion sin inventarse un numero.
     public function actualizarPerfil(Request $request)
     {
         $socio = $this->socioAutenticado($request);
 
         $validated = $request->validate([
-            'telefono' => ['required', 'regex:/^0[0-9]{9}$/'],
+            'telefono' => ['nullable', 'regex:/^0[0-9]{9}$/'],
             'correo' => 'required|email|max:100',
             'direccion' => 'nullable|string|max:150',
         ]);

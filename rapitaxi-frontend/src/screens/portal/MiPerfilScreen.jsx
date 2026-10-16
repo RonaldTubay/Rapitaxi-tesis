@@ -52,8 +52,9 @@ const MiPerfilScreen = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (!isValidTelefonoEc(formData.telefono.trim())) {
-      showErrorToast('El teléfono es obligatorio: deben ser 10 dígitos y empezar en 0.');
+    // El telefono es opcional: solo se valida el formato si el socio escribio algo.
+    if (formData.telefono.trim() !== '' && !isValidTelefonoEc(formData.telefono.trim())) {
+      showErrorToast('El teléfono debe tener 10 dígitos y empezar en 0, o quedar vacío.');
       return;
     }
 
@@ -127,13 +128,13 @@ const MiPerfilScreen = () => {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-semibold text-slate-800 mb-1">Teléfono</label>
+              <label className="block text-sm font-semibold text-slate-800 mb-1">Teléfono <span className="font-normal text-slate-400">(opcional)</span></label>
               <div className="relative">
                 <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text" name="telefono" value={formData.telefono} onChange={handleInputChange}
-                  required inputMode="numeric" pattern="[0-9]{10}" maxLength="10"
-                  placeholder="Teléfono de 10 dígitos"
+                  inputMode="numeric" pattern="[0-9]{10}" maxLength="10"
+                  placeholder="10 dígitos, o déjalo vacío"
                   className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-yellow-400 text-slate-700"
                 />
               </div>

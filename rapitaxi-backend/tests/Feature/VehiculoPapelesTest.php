@@ -149,27 +149,30 @@ class VehiculoPapelesTest extends TestCase
             Carbon::setTestNow();
         }
     }
-    // La matricula trae COLOR 1 y COLOR 2, el numero de disco y la capacidad de
-    // carga. El color estaba fijo en "Amarillo" dentro del codigo.
-    public function test_guarda_los_colores_el_disco_y_la_capacidad_de_carga(): void
+    // De la matricula solo se transcribe el color y las fechas. El resto de lo
+    // que trae ese papel se capturaba y no lo leia nadie: para dejar constancia
+    // esta el PDF del expediente.
+    public function test_guarda_el_color_e_ignora_los_datos_que_ya_no_se_piden(): void
     {
         $token = $this->tokenDe($this->crearUsuario('operador'));
         $socio = $this->crearSocio();
 
         $this->api($token)->postJson('/api/vehiculos', $this->datosVehiculo($socio->id) + [
             'color' => 'AMARILLO',
+            // Aunque alguien los mande a mano, no deben entrar.
             'color_secundario' => 'NEGRO',
             'disco' => '01',
             'capacidad_carga' => 0.55,
+            'numero_chasis' => 'CHASIS-INVENTADO',
         ])->assertCreated();
 
         $this->assertDatabaseHas('vehiculos', [
             'numero_vehiculo' => '012-01',
             'color' => 'AMARILLO',
-            'color_secundario' => 'NEGRO',
-            'disco' => '01',
-            'capacidad_carga' => 0.55,
         ]);
+
+        $this->assertDatabaseMissing('vehiculos', ['numero_chasis' => 'CHASIS-INVENTADO']);
+        $this->assertDatabaseMissing('vehiculos', ['disco' => '01']);
     }
 
     // Un taxi es amarillo, asi que sigue siendo el valor por defecto; lo que ya
@@ -182,16 +185,6 @@ class VehiculoPapelesTest extends TestCase
         $this->api($token)->postJson('/api/vehiculos', $this->datosVehiculo($socio->id))->assertCreated();
 
         $this->assertDatabaseHas('vehiculos', ['numero_vehiculo' => '012-01', 'color' => 'Amarillo']);
-    }
-
-    public function test_rechaza_una_capacidad_de_carga_imposible(): void
-    {
-        $token = $this->tokenDe($this->crearUsuario('operador'));
-        $socio = $this->crearSocio();
-
-        $this->api($token)->postJson('/api/vehiculos', $this->datosVehiculo($socio->id) + [
-            'capacidad_carga' => 500,
-        ])->assertStatus(422)->assertJsonValidationErrors('capacidad_carga');
     }
 
     public function test_editar_sin_enviar_color_conserva_el_de_la_matricula(): void

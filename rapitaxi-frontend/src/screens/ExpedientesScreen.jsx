@@ -3,12 +3,16 @@ import { hoyLocal } from '../utils/fechas';
 import { 
   Users, FolderOpen, Search, FileText,
   Upload, Trash2, Loader2, AlertCircle, X, ExternalLink,
-  CheckCircle2, Clock, CalendarX2
+  CheckCircle2, Clock, CalendarX2, ArrowRightLeft
 } from 'lucide-react';
 import { API_URL } from '../apiConfig';
+import { apiClient } from '../lib/apiClient';
 import { showErrorToast, showSuccessToast } from '../utils/feedback';
 import { confirmDialog } from '../utils/confirmDialog';
 import { limitText } from '../utils/inputFormatters';
+
+// Los papeles de la unidad cuya vigencia vive tambien en la ficha del vehiculo.
+const SINCRONIZABLES = ['matricula', 'habilitacion'];
 
 const ExpedientesScreen = () => {
   // Estados para Socios (Izquierda)
@@ -25,7 +29,7 @@ const ExpedientesScreen = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [fileData, setFileData] = useState({
     nombre: '', archivo: null, tipo_expediente: '', numero_documento: '',
-    fecha_emision: '', fecha_vencimiento: '', vehiculo_id: '',
+    fecha_emision: '', fecha_vencimiento: '', vehiculo_id: '', actualizar_unidad: true,
   });
   const [uploadError, setUploadError] = useState('');
 
@@ -33,6 +37,11 @@ const ExpedientesScreen = () => {
   // convierte el archivo digital en un expediente que se puede controlar.
   const [catalogo, setCatalogo] = useState([]);
   const [resumenPorSocio, setResumenPorSocio] = useState({});
+
+  // Los cupos que este socio recibio o entrego. La API ya lo servia desde que
+  // existe la tabla de traspasos, pero ninguna pantalla lo mostraba: el dato
+  // estaba y no se veia.
+  const [traspasosDelSocio, setTraspasosDelSocio] = useState([]);
 
   const tipoSeleccionado = catalogo.find((t) => t.valor === fileData.tipo_expediente);
   // La matricula y la habilitacion describen el auto: se adjuntan a la unidad
@@ -117,6 +126,21 @@ const ExpedientesScreen = () => {
     }
   }, [selectedSocio]);
 
+  // Los cupos que paso por manos de este socio. En efecto aparte y tocando el
+  // estado solo en los callbacks: un setState sincrono aqui dispara renders en
+  // cascada, que es el aviso que eslint ya tiene abierto en otras pantallas.
+  useEffect(() => {
+    if (!selectedSocio) return undefined;
+
+    let vigente = true;
+
+    apiClient.get(`/socios/${selectedSocio.id}/traspasos`)
+      .then((datos) => { if (vigente) setTraspasosDelSocio(datos || []); })
+      .catch(() => { if (vigente) setTraspasosDelSocio([]); });
+
+    return () => { vigente = false; };
+  }, [selectedSocio]);
+
   // ==========================================
   // SUBIR ARCHIVO (FORM DATA)
   // ==========================================
@@ -148,6 +172,12 @@ const ExpedientesScreen = () => {
     if (fileData.numero_documento) formData.append('numero_documento', fileData.numero_documento);
     if (fileData.fecha_emision) formData.append('fecha_emision', fileData.fecha_emision);
     if (fileData.fecha_vencimiento) formData.append('fecha_vencimiento', fileData.fecha_vencimiento);
+    // Para la matricula y la habilitacion, la fecha que se acaba de escribir
+    // puede ir directa a la ficha de la unidad: es la que mueve el estado de
+    // vigencia y los avisos, y antes habia que teclearla alli otra vez.
+    if (SINCRONIZABLES.includes(fileData.tipo_expediente)) {
+      formData.append('actualizar_unidad', fileData.actualizar_unidad ? '1' : '0');
+    }
 
     try {
       const token = localStorage.getItem('auth_token');
@@ -161,7 +191,7 @@ const ExpedientesScreen = () => {
         const data = await response.json();
         setExpedientes([data.expediente, ...expedientes]);
         setIsModalOpen(false);
-        setFileData({ nombre: '', archivo: null, tipo_expediente: '', numero_documento: '', fecha_emision: '', fecha_vencimiento: '', vehiculo_id: '' });
+        setFileData({ nombre: '', archivo: null, tipo_expediente: '', numero_documento: '', fecha_emision: '', fecha_vencimiento: '', vehiculo_id: '', actualizar_unidad: true });
         cargarResumen();
         showSuccessToast('Documento subido exitosamente.');
       } else {
@@ -287,6 +317,40 @@ const ExpedientesScreen = () => {
                 <Upload className="w-5 h-5 mr-2" /> Subir Documento
               </button>
             </header>
+
+            {/* Los cupos que paso por sus manos. Es lo que la compañia consulta
+                cuando alguien reclama una accion: no basta con saber que unidad
+                tiene hoy, hay que poder decir cual entrego y a quien. */}
+            {traspasosDelSocio.length > 0 && (
+              <div className="border-b border-slate-200 bg-white px-4 py-4 sm:px-6 lg:px-8">
+                <p className="mb-3 flex items-center text-sm font-bold text-slate-700">
+                  <ArrowRightLeft className="mr-2 h-4 w-4 text-yellow-500" />
+                  Cupos que recibió o entregó
+                </p>
+                <ul className="flex flex-wrap gap-2">
+                  {traspasosDelSocio.map((t) => (
+                    <li
+                      key={t.id}
+                      className={`rounded-xl border px-3 py-2 text-xs ${
+                        t.direccion === 'Recibió'
+                          ? 'border-green-200 bg-green-50 text-green-800'
+                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <span className="font-bold">{t.direccion}</span> la unidad{' '}
+                      <span className="font-semibold">{t.unidad?.numero_vehiculo ?? '—'}</span>
+                      {t.contraparte && (
+                        <> {t.direccion === 'Recibió' ? 'de' : 'a'} <span className="font-semibold">{t.contraparte}</span></>
+                      )}
+                      <span className="ml-1 text-slate-400">· {t.fecha_traspaso ?? 'sin fecha'}</span>
+                      {t.numero_resolucion && (
+                        <span className="ml-1 text-slate-400">· Res. {t.numero_resolucion}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {/* Que le falta a este expediente: la pregunta que antes habia que
                 responder hojeando la carpeta fisica. */}
@@ -421,7 +485,7 @@ const ExpedientesScreen = () => {
                 <label className="block text-sm font-bold mb-2">¿Qué documento es?</label>
                 <select
                   required value={fileData.tipo_expediente}
-                  onChange={(e) => setFileData({ ...fileData, tipo_expediente: e.target.value, fecha_vencimiento: '', vehiculo_id: '' })}
+                  onChange={(e) => setFileData({ ...fileData, tipo_expediente: e.target.value, fecha_vencimiento: '', vehiculo_id: '', actualizar_unidad: true })}
                   className="w-full px-4 py-3 bg-slate-100 rounded-xl border-none focus:ring-2 focus:ring-yellow-400"
                 >
                   <option value="" disabled>-- Selecciona el tipo --</option>
@@ -495,6 +559,22 @@ const ExpedientesScreen = () => {
                   <p className="text-xs text-slate-400 mt-1">
                     Este documento caduca. El sistema avisará 30 días antes del vencimiento.
                   </p>
+
+                  {SINCRONIZABLES.includes(fileData.tipo_expediente) && (
+                    <label className="mt-3 flex items-start gap-2 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={fileData.actualizar_unidad}
+                        onChange={(e) => setFileData({ ...fileData, actualizar_unidad: e.target.checked })}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300"
+                      />
+                      <span>
+                        <span className="font-semibold text-slate-700">Usar esta fecha como vigencia de la unidad.</span>{' '}
+                        Así no hay que volver a escribirla en la ficha del vehículo. Es la fecha con la que
+                        el sistema calcula si la unidad está vigente y cuándo avisar.
+                      </span>
+                    </label>
+                  )}
                 </div>
               )}
 

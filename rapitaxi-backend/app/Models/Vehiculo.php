@@ -32,20 +32,11 @@ class Vehiculo extends Model
         'combustible',
         'anio_fabricacion',
         'color',
-        'color_secundario',
-        'disco',
-        'capacidad_carga',
-        // Lo que trae la matricula en papel.
-        'numero_chasis',
-        'numero_motor',
-        'clase',
-        'cilindraje',
-        'numero_pasajeros',
+        // De la matricula y la habilitacion solo se guardan las fechas: son las
+        // que mueven el estado de vigencia y los avisos. El resto de esos
+        // papeles queda en el PDF del expediente.
         'fecha_matricula',
         'fecha_caducidad_matricula',
-        'propietario_matricula',
-        // Lo que trae la resolucion de habilitacion.
-        'numero_resolucion_habilitacion',
         'fecha_resolucion_habilitacion',
         'fecha_caducidad_habilitacion',
     ];

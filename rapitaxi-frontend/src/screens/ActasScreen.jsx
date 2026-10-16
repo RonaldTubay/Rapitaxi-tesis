@@ -167,6 +167,7 @@ const ActasScreen = () => {
                 <th className="border border-slate-900 p-2 text-left uppercase">Nombre Accionista</th>
                 <th className="border border-slate-900 p-2 text-center uppercase">Año Model</th>
                 <th className="border border-slate-900 p-2 text-center uppercase">Ult. Revision</th>
+                <th className="border border-slate-900 p-2 text-center uppercase">Resol. Traspaso</th>
                 <th className="border border-slate-900 p-2 text-center uppercase">Aportaciones</th>
                 <th className="border border-slate-900 p-2 text-left uppercase">Obs.</th>
               </tr>
@@ -182,6 +183,11 @@ const ActasScreen = () => {
                     {row.fecha_ult_revision 
                       ? new Date(row.fecha_ult_revision).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' }) 
                       : 'Sin RTV'}
+                  </td>
+                  {/* Con que resolucion llego el cupo a manos de su dueño actual.
+                      Si el traspaso se digitalizo sin acta, no hay numero que citar. */}
+                  <td className="border border-slate-900 p-2 text-center text-slate-600">
+                    {row.resolucion_traspaso || '---'}
                   </td>
                   <td className={`border border-slate-900 p-2 text-center font-bold uppercase print:text-black ${row.estado_aportacion === 'Al día' ? 'text-green-600' : 'text-red-600'}`}>
                     {row.estado_aportacion}

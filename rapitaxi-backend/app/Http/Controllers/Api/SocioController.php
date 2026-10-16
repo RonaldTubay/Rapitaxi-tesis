@@ -32,6 +32,14 @@ class SocioController extends Controller
     {
         $query = Socio::query();
 
+        // Quien solo consta en el historial de cupos no es parte de la operacion
+        // diaria: fuera del listado, de los selectores y de la mora, salvo que
+        // se pidan a proposito (la pantalla del historial de la unidad los
+        // necesita para poder nombrar a quien cedio el cupo).
+        if (! $request->boolean('incluir_historicos')) {
+            $query->operativos();
+        }
+
         // Si el usuario escribe algo en el buscador del frontend, filtramos la consulta.
         // LOWER() en ambos lados para que la busqueda no distinga mayusculas/minusculas
         // (en PostgreSQL, a diferencia de MySQL, LIKE por defecto SI distingue).
@@ -83,29 +91,52 @@ class SocioController extends Controller
         return response()->json($socios, 200);
     }
 
-    // 2. Almacenar un nuevo socio: nombre, cedula, telefono y correo son
-    // obligatorios (son los datos minimos para identificar y contactar a
-    // un socio real de la cooperativa).
+    // 2. Almacenar un nuevo socio: nombre, cedula y correo son obligatorios
+    // (son los datos minimos para identificar y contactar a un socio real de
+    // la cooperativa). El telefono es opcional porque la compañia todavia no
+    // tiene ese dato de todos los socios; cuando se envia, sigue teniendo que
+    // cumplir el formato ecuatoriano de 10 digitos.
+    //
+    // De un socio historico (el que vendio su accion y solo consta en el
+    // historial de cupos) se exige menos: correo y cedula son opcionales. De
+    // alguien que cedio su cupo en 2014 casi nunca se tiene el correo, y no
+    // toda carpeta guarda copia de su cedula: en la 012-53 esta la de Angel
+    // Moreira y la de Fatima Carrillon, pero de Tito Zambrano solo hay la carta
+    // de cesion. Exigirla dejaria carpetas enteras sin poder digitalizar.
+    //
+    // Cuando la cedula viene, se valida y se exige unica igual que siempre: es
+    // lo que permite reconocer que la misma persona vendio un cupo y compro
+    // otro. Sin ella, dos fichas con el mismo nombre son dos personas para el
+    // sistema; por eso la pantalla avisa de ello al crearlas.
     public function store(Request $request)
     {
+        $esHistorico = $request->boolean('historico');
+
         $request->validate([
             'nombre'          => ['required', 'string', new NombreDePersona],
-            'cedula'          => ['required', 'digits:10', new CedulaEcuatoriana, Rule::unique('socios', 'cedula')->whereNull('deleted_at')],
-            'telefono'        => ['required', 'regex:' . self::REGEX_TELEFONO],
-            'correo'          => 'required|email|max:100',
+            'cedula'          => [$esHistorico ? 'nullable' : 'required', 'digits:10', new CedulaEcuatoriana, Rule::unique('socios', 'cedula')->whereNull('deleted_at')],
+            'telefono'        => ['nullable', 'regex:' . self::REGEX_TELEFONO],
+            'correo'          => [$esHistorico ? 'nullable' : 'required', 'email', 'max:100'],
             'direccion'       => 'nullable|string|max:150',
             'estado'          => 'required|in:Activo,Inactivo',
+            'historico'       => 'sometimes|boolean',
             'observaciones'   => 'nullable|string|max:500',
         ]);
 
-        $socio = Socio::create($request->only(['nombre', 'cedula', 'telefono', 'correo', 'direccion', 'estado', 'observaciones']));
+        $socio = Socio::create($request->only(['nombre', 'cedula', 'telefono', 'correo', 'direccion', 'estado', 'historico', 'observaciones']));
 
-        Notificacion::create([
-            'tipo' => 'info',
-            'titulo' => 'Socio registrado',
-            'mensaje' => "Se registró el socio {$socio->nombre}.",
-            'leida' => false
-        ]);
+        // Un historico no es un alta de la compañia: es una ficha que se abre
+        // para poder nombrar a alguien en una cesion de hace años. Anunciarlo
+        // como "socio registrado" llenaria el panel de avisos falsos mientras
+        // se digitaliza el archivo.
+        if (! $socio->historico) {
+            Notificacion::create([
+                'tipo' => 'info',
+                'titulo' => 'Socio registrado',
+                'mensaje' => "Se registró el socio {$socio->nombre}.",
+                'leida' => false
+            ]);
+        }
 
         return response()->json([
             'message' => 'Socio registrado con éxito.',
@@ -134,18 +165,31 @@ class SocioController extends Controller
             return response()->json(['message' => 'Socio no encontrado.'], 404);
         }
 
+        // Si el formulario no manda `historico`, vale el que ya tiene: el
+        // formulario de socios no conoce ese campo y sin esto cada edicion
+        // convertiria al historico en socio operativo sin que nadie lo pida.
+        $esHistorico = $request->boolean('historico', $socio->historico);
+
         // Validamos la cédula asegurando que ignore el ID actual para permitir la actualización
         $request->validate([
             'nombre'          => ['required', 'string', new NombreDePersona],
-            'cedula'          => ['required', 'digits:10', new CedulaEcuatoriana, Rule::unique('socios', 'cedula')->whereNull('deleted_at')->ignore($id)],
-            'telefono'        => ['required', 'regex:' . self::REGEX_TELEFONO],
-            'correo'          => 'required|email|max:100',
+            'cedula'          => [$esHistorico ? 'nullable' : 'required', 'digits:10', new CedulaEcuatoriana, Rule::unique('socios', 'cedula')->whereNull('deleted_at')->ignore($id)],
+            'telefono'        => ['nullable', 'regex:' . self::REGEX_TELEFONO],
+            'correo'          => [$esHistorico ? 'nullable' : 'required', 'email', 'max:100'],
             'direccion'       => 'nullable|string|max:150',
             'estado'          => 'required|in:Activo,Inactivo',
+            'historico'       => 'sometimes|boolean',
             'observaciones'   => 'nullable|string|max:500',
         ]);
 
         $datos = $request->only(['nombre', 'cedula', 'telefono', 'correo', 'direccion', 'estado', 'observaciones']);
+
+        // Un historico puede volver: quien vendio un cupo en 2014 pudo comprar
+        // otro despues. Al pasarlo a operativo se le exige correo como a
+        // cualquiera, cosa que la regla de arriba ya hizo.
+        if ($request->has('historico')) {
+            $datos['historico'] = $esHistorico;
+        }
 
         // Pasar a Inactivo es una decision con peso (deja de aparecer como
         // socio operativo): exigimos que quede por que, junto con quien y

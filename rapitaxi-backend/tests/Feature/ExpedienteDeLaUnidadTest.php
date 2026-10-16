@@ -290,4 +290,68 @@ class ExpedienteDeLaUnidadTest extends TestCase
         $this->api($token)->getJson('/api/dashboard/stats')->assertOk()
             ->assertJsonPath('kpis.traspasos_sin_respaldo', 1);
     }
+
+    // La misma caducidad se escribia dos veces: al subir el PDF y luego en la
+    // ficha del vehiculo. Y solo contaba la segunda, porque los avisos de los
+    // papeles de unidad salen de `vehiculos`, no del expediente.
+    public function test_subir_la_matricula_pone_su_vigencia_en_la_unidad(): void
+    {
+        $token = $this->tokenDe($this->crearUsuario('operador'));
+        $socio = $this->crearSocio();
+        $unidad = $this->crearVehiculo($socio);
+
+        $this->assertNull($unidad->fecha_caducidad_matricula);
+
+        $this->api($token)->post('/api/expedientes', [
+            'vehiculo_id' => $unidad->id,
+            'nombre_documento' => 'Matrícula 2026',
+            'tipo_expediente' => 'matricula',
+            'fecha_emision' => $this->enAnios(-1),
+            'fecha_vencimiento' => $this->enAnios(1),
+            'actualizar_unidad' => true,
+            'archivo' => $this->pdf('matricula.pdf'),
+        ])->assertCreated()->assertJsonPath('unidad_actualizada', true);
+
+        $unidad->refresh();
+
+        $this->assertSame($this->enAnios(1), $unidad->fecha_caducidad_matricula->toDateString());
+        $this->assertSame($this->enAnios(-1), $unidad->fecha_matricula->toDateString());
+    }
+
+    public function test_sin_pedirlo_la_unidad_no_se_toca(): void
+    {
+        $token = $this->tokenDe($this->crearUsuario('operador'));
+        $socio = $this->crearSocio();
+        $unidad = $this->crearVehiculo($socio);
+
+        $this->api($token)->post('/api/expedientes', [
+            'vehiculo_id' => $unidad->id,
+            'nombre_documento' => 'Matrícula 2026',
+            'tipo_expediente' => 'matricula',
+            'fecha_vencimiento' => $this->enAnios(1),
+            'archivo' => $this->pdf('matricula.pdf'),
+        ])->assertCreated()->assertJsonPath('unidad_actualizada', false);
+
+        $this->assertNull($unidad->refresh()->fecha_caducidad_matricula);
+    }
+
+    // La cedula es de la persona: no tiene ninguna vigencia que llevar a una
+    // unidad, y pedirlo no debe hacer nada raro.
+    public function test_un_papel_de_persona_nunca_toca_una_unidad(): void
+    {
+        $token = $this->tokenDe($this->crearUsuario('operador'));
+        $socio = $this->crearSocio();
+        $unidad = $this->crearVehiculo($socio);
+
+        $this->api($token)->post('/api/expedientes', [
+            'socio_id' => $socio->id,
+            'nombre_documento' => 'Cédula',
+            'tipo_expediente' => 'cedula',
+            'fecha_vencimiento' => $this->enAnios(2),
+            'actualizar_unidad' => true,
+            'archivo' => $this->pdf('cedula.pdf'),
+        ])->assertCreated()->assertJsonPath('unidad_actualizada', false);
+
+        $this->assertNull($unidad->refresh()->fecha_caducidad_matricula);
+    }
 }

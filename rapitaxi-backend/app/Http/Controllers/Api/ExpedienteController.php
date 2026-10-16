@@ -186,6 +186,11 @@ class ExpedienteController extends Controller
             // Un documento caduca despues de emitirse, nunca antes.
             'fecha_vencimiento' => 'nullable|date|after:fecha_emision',
             'archivo'           => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120',
+            // Al subir la matricula o la habilitacion de una unidad, llevar sus
+            // fechas a la ficha del vehiculo en vez de hacer que alguien las
+            // vuelva a escribir alli. Son las que mueven el estado de vigencia
+            // y los avisos.
+            'actualizar_unidad' => 'sometimes|boolean',
         ]);
 
         // Si el tipo lleva control de caducidad, la fecha es obligatoria: sin
@@ -212,10 +217,56 @@ class ExpedienteController extends Controller
             'ruta_archivo'      => $ruta,
         ]);
 
+        $unidadActualizada = $this->sincronizarVigenciaDeLaUnidad($request, $expediente);
+
         return response()->json([
-            'message' => 'Documento subido correctamente.',
+            'message' => $unidadActualizada
+                ? 'Documento subido y vigencia de la unidad actualizada.'
+                : 'Documento subido correctamente.',
             'expediente' => $expediente,
+            'unidad_actualizada' => $unidadActualizada,
         ], 201);
+    }
+
+    /**
+     * Copia las fechas del papel recien subido a la ficha de la unidad.
+     *
+     * Antes la misma caducidad se escribia dos veces: una al subir el PDF y
+     * otra en el formulario del vehiculo. Y solo la segunda servia, porque los
+     * avisos de los papeles de unidad salen de `vehiculos`, no del expediente
+     * (avisarDocumentos filtra por socio y estos tienen socio_id nulo).
+     */
+    private function sincronizarVigenciaDeLaUnidad(Request $request, Expediente $expediente): bool
+    {
+        $columnas = [
+            'matricula' => ['fecha_matricula', 'fecha_caducidad_matricula'],
+            'habilitacion' => ['fecha_resolucion_habilitacion', 'fecha_caducidad_habilitacion'],
+        ];
+
+        if (! $request->boolean('actualizar_unidad')
+            || ! $expediente->vehiculo_id
+            || ! isset($columnas[$expediente->tipo_expediente])) {
+            return false;
+        }
+
+        $vehiculo = Vehiculo::find($expediente->vehiculo_id);
+
+        if (! $vehiculo) {
+            return false;
+        }
+
+        [$emision, $caducidad] = $columnas[$expediente->tipo_expediente];
+
+        // La emision es opcional en el documento; la caducidad no lo es para
+        // estos tipos, asi que siempre llega.
+        if ($expediente->fecha_emision) {
+            $vehiculo->{$emision} = $expediente->fecha_emision;
+        }
+
+        $vehiculo->{$caducidad} = $expediente->fecha_vencimiento;
+        $vehiculo->save();
+
+        return true;
     }
 
     public function destroy($id)

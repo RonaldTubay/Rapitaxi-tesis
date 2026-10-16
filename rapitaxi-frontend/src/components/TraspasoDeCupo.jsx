@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { hoyLocal } from '../utils/fechas';
-import { ArrowRightLeft, Loader2, Save, X } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, Loader2, Save, X } from 'lucide-react';
 import { apiClient, ApiError } from '../lib/apiClient';
 import { showSuccessToast } from '../utils/feedback';
 
@@ -23,6 +23,9 @@ const mensajeDeError = (err, respaldo) => {
 const TraspasoDeCupo = ({ vehiculo, socios, onCerrar, onTraspasoHecho }) => {
   const [historial, setHistorial] = useState([]);
   const [socioActual, setSocioActual] = useState(null);
+  // Huecos de la linea de tiempo, tal como los ve el servidor. Sin esto el
+  // historial parece completo aunque falte un eslabon por digitalizar.
+  const [problemasCadena, setProblemasCadena] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState('');
@@ -54,6 +57,7 @@ const TraspasoDeCupo = ({ vehiculo, socios, onCerrar, onTraspasoHecho }) => {
         if (!vigente) return;
         setHistorial(datos.traspasos || []);
         setSocioActual(datos.unidad?.socio_actual || null);
+        setProblemasCadena(datos.problemas_de_la_cadena || []);
       })
       .catch(() => { if (vigente) setError('No se pudo cargar el historial de la unidad.'); })
       .finally(() => { if (vigente) setCargando(false); });
@@ -222,6 +226,18 @@ const TraspasoDeCupo = ({ vehiculo, socios, onCerrar, onTraspasoHecho }) => {
 
           <p className="mb-3 text-sm font-bold text-slate-700">Historial de la unidad</p>
 
+          {problemasCadena.length > 0 && (
+            <div className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 p-3">
+              <p className="flex items-center text-xs font-bold text-amber-800">
+                <AlertTriangle className="mr-2 h-3.5 w-3.5" />
+                El historial está incompleto
+              </p>
+              <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-xs text-amber-700">
+                {problemasCadena.map((p) => <li key={p}>{p}</li>)}
+              </ul>
+            </div>
+          )}
+
           {cargando ? (
             <div className="py-8 text-center text-slate-500">
               <Loader2 className="mx-auto mb-2 h-6 w-6 animate-spin text-yellow-500" />
@@ -239,7 +255,14 @@ const TraspasoDeCupo = ({ vehiculo, socios, onCerrar, onTraspasoHecho }) => {
                         ? <>De <span className="text-slate-600">{t.socio_anterior.nombre}</span> a <span className="text-slate-900">{t.socio_nuevo?.nombre}</span></>
                         : <>Asignación inicial a <span className="text-slate-900">{t.socio_nuevo?.nombre}</span></>}
                     </p>
-                    <span className="text-xs font-bold text-slate-500">{formatearFecha(t.fecha_traspaso)}</span>
+                    <div className="flex items-center gap-2">
+                      {t.es_historico && (
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          Digitalizado
+                        </span>
+                      )}
+                      <span className="text-xs font-bold text-slate-500">{formatearFecha(t.fecha_traspaso)}</span>
+                    </div>
                   </div>
                   {(t.numero_resolucion || t.observaciones) && (
                     <p className="mt-1 text-xs text-slate-500">

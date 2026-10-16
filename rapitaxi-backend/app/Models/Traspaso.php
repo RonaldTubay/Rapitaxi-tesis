@@ -10,9 +10,15 @@ use Spatie\Activitylog\Traits\LogsActivity;
 /**
  * Un cambio de dueño de un cupo.
  *
- * No se borra nunca: el historial de un cupo es justamente lo que la compañia
- * necesita poder demostrar, y un traspaso mal digitado se corrige registrando
- * el siguiente, no borrando el anterior.
+ * Lo ocurrido bajo el sistema no se borra: el historial de un cupo es justamente
+ * lo que la compañia necesita poder demostrar, y un traspaso mal digitado se
+ * corrige registrando el siguiente, no borrando el anterior.
+ *
+ * La excepcion son los marcados con `es_historico`, que no son hechos que el
+ * sistema presencio sino transcripciones de cartas de cesion en papel. Esos si
+ * se pueden corregir y borrar: digitalizar 56 carpetas a mano produce erratas,
+ * y obligar a dejarlas escritas convertiria el historial en algo que nadie
+ * puede creer.
  */
 class Traspaso extends Model
 {
@@ -24,6 +30,7 @@ class Traspaso extends Model
         'socio_anterior_id',
         'socio_nuevo_id',
         'fecha_traspaso',
+        'es_historico',
         'numero_resolucion',
         'observaciones',
         'expediente_id',
@@ -32,6 +39,7 @@ class Traspaso extends Model
 
     protected $casts = [
         'fecha_traspaso' => 'date:Y-m-d',
+        'es_historico' => 'boolean',
     ];
 
     public function vehiculo()

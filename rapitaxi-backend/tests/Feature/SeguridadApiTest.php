@@ -401,19 +401,47 @@ class SeguridadApiTest extends TestCase
         $this->api($token)->postJson('/api/socios', $socio($this->cedulaValida(10)))->assertStatus(201);
     }
 
-    public function test_telefono_y_correo_son_obligatorios_y_deben_tener_formato_valido_al_registrar_un_socio(): void
+    public function test_el_correo_es_obligatorio_y_el_telefono_solo_se_valida_si_viene(): void
     {
         $token = $this->tokenDe($this->crearUsuario('admin'));
         $base = ['nombre' => 'Nuevo Socio', 'cedula' => $this->cedulaValida(20), 'estado' => 'Activo'];
 
+        // Sin telefono no hay error: el dato es opcional. Sin correo, si.
         $this->api($token)->postJson('/api/socios', $base)
-            ->assertStatus(422)->assertJsonValidationErrors(['telefono', 'correo']);
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('correo')
+            ->assertJsonMissingValidationErrors('telefono');
 
+        // Pero si llega un telefono, tiene que cumplir el formato ecuatoriano.
         $this->api($token)->postJson('/api/socios', $base + ['telefono' => '12345', 'correo' => 'no-es-un-correo'])
             ->assertStatus(422)->assertJsonValidationErrors(['telefono', 'correo']);
 
         $this->api($token)->postJson('/api/socios', $base + ['telefono' => '0991234567', 'correo' => 'nuevo@rapitaxi.test'])
             ->assertStatus(201);
+    }
+
+    public function test_se_puede_registrar_y_editar_un_socio_sin_telefono(): void
+    {
+        $token = $this->tokenDe($this->crearUsuario('admin'));
+        $datos = [
+            'nombre' => 'Socio Sin Telefono',
+            'cedula' => $this->cedulaValida(21),
+            'correo' => 'sin.telefono@rapitaxi.test',
+            'estado' => 'Activo',
+        ];
+
+        $id = $this->api($token)->postJson('/api/socios', $datos)
+            ->assertStatus(201)
+            ->json('socio.id');
+
+        $this->assertDatabaseHas('socios', ['id' => $id, 'telefono' => null]);
+
+        // Y tampoco estorba al editar: el resto de campos se puede corregir
+        // sin tener que inventar un numero.
+        $this->api($token)->putJson("/api/socios/{$id}", $datos + ['direccion' => 'Montecristi'])
+            ->assertStatus(200);
+
+        $this->assertDatabaseHas('socios', ['id' => $id, 'telefono' => null, 'direccion' => 'Montecristi']);
     }
 
     public function test_el_tipo_de_vehiculo_y_el_combustible_deben_estar_en_la_lista_permitida(): void

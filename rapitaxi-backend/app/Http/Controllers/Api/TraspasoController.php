@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Support\CadenaDeTraspasos;
 use App\Support\Calendario;
 use App\Http\Controllers\Controller;
 use App\Models\Expediente;
@@ -42,6 +43,11 @@ class TraspasoController extends Controller
             ->orderByDesc('id')
             ->get();
 
+        // La pantalla del historial necesita saber si lo que muestra se sostiene:
+        // al digitalizar carpetas viejas es facil que falte un eslabon, y sin
+        // avisarlo la linea de tiempo parece completa cuando no lo esta.
+        $problemas = CadenaDeTraspasos::problemas($traspasos, $vehiculo);
+
         return response()->json([
             'unidad' => [
                 'id' => $vehiculo->id,
@@ -50,6 +56,121 @@ class TraspasoController extends Controller
                 'socio_actual' => $vehiculo->socio,
             ],
             'traspasos' => $traspasos,
+            'cadena_coherente' => $problemas === [],
+            'problemas_de_la_cadena' => $problemas,
+        ], 200);
+    }
+
+    /**
+     * Reemplaza de una sola vez toda la historia digitalizada de un cupo.
+     *
+     * Se guarda la carpeta entera, no un eslabon cada vez, porque la cadena
+     * solo tiene sentido completa: mientras se transcribe la carpeta 012-53
+     * (Tito -> Alvaro -> Angel) cualquier estado intermedio esta roto, y una
+     * validacion que corriera eslabon a eslabon impediria llegar al final.
+     *
+     * Los traspasos ocurridos bajo el sistema (`es_historico = false`) no se
+     * tocan: siguen siendo inmutables, participan en la validacion y la cadena
+     * nueva tiene que encajar con ellos.
+     */
+    public function reemplazarHistorial(Request $request, $vehiculoId)
+    {
+        $vehiculo = Vehiculo::find($vehiculoId);
+
+        if (! $vehiculo) {
+            return response()->json(['message' => 'Unidad no encontrada.'], 404);
+        }
+
+        $validados = $request->validate([
+            'traspasos' => 'present|array|max:30',
+            'traspasos.*.socio_anterior_id' => ['nullable', Rule::exists('socios', 'id')->whereNull('deleted_at')],
+            'traspasos.*.socio_nuevo_id' => ['required', Rule::exists('socios', 'id')->whereNull('deleted_at')],
+            'traspasos.*.fecha_traspaso' => ['required', 'date', 'before_or_equal:' . Calendario::hoyString()],
+            'traspasos.*.numero_resolucion' => 'nullable|string|max:60',
+            'traspasos.*.sin_acta' => 'sometimes|boolean',
+            'traspasos.*.expediente_id' => ['nullable', Rule::exists('expedientes', 'id')],
+            'traspasos.*.observaciones' => 'nullable|string|max:500',
+        ], [
+            'traspasos.*.fecha_traspaso.before_or_equal' => 'Ninguna cesión puede tener fecha futura.',
+        ]);
+
+        $filas = $validados['traspasos'];
+
+        // Las mismas dos exigencias que el traspaso corriente, fila por fila:
+        // un acta o la explicacion de por que falta, y que el acta sea de
+        // alguno de los dos implicados en ESE eslabon.
+        foreach ($filas as $i => $fila) {
+            $posicion = 'Cesión ' . ($i + 1) . ' (' . $fila['fecha_traspaso'] . ')';
+            $sinActa = (bool) ($fila['sin_acta'] ?? false);
+            $expedienteId = $fila['expediente_id'] ?? null;
+
+            if (! $sinActa && ! $expedienteId) {
+                return response()->json([
+                    'message' => $posicion . ': adjunta la carta de cesión, o marca que no está digitalizada.',
+                ], 422);
+            }
+
+            if ($sinActa && empty($fila['observaciones'])) {
+                return response()->json([
+                    'message' => $posicion . ': si no hay acta, explica por qué queda sin respaldo.',
+                ], 422);
+            }
+
+            if ($expedienteId) {
+                $expediente = Expediente::find($expedienteId);
+                $implicados = array_filter([
+                    $fila['socio_anterior_id'] ?? null,
+                    (int) $fila['socio_nuevo_id'],
+                ]);
+
+                if (! $expediente || ! in_array((int) $expediente->socio_id, $implicados, true)) {
+                    return response()->json([
+                        'message' => $posicion . ': el documento debe pertenecer al socio que entrega o al que recibe.',
+                    ], 422);
+                }
+            }
+        }
+
+        // La cadena se arma en memoria —los historicos nuevos mas los traspasos
+        // reales que se conservan— y se valida entera antes de escribir nada.
+        $conservados = Traspaso::where('vehiculo_id', $vehiculo->id)
+            ->where('es_historico', false)
+            ->get();
+
+        $propuestos = collect($filas)->map(fn (array $fila) => new Traspaso([
+            'vehiculo_id' => $vehiculo->id,
+            'socio_anterior_id' => $fila['socio_anterior_id'] ?? null,
+            'socio_nuevo_id' => $fila['socio_nuevo_id'],
+            'fecha_traspaso' => $fila['fecha_traspaso'],
+            'es_historico' => true,
+            'numero_resolucion' => $fila['numero_resolucion'] ?? null,
+            'observaciones' => $fila['observaciones'] ?? null,
+            'expediente_id' => ($fila['sin_acta'] ?? false) ? null : ($fila['expediente_id'] ?? null),
+            'registrado_por' => $request->user()?->id,
+        ]));
+
+        $problemas = CadenaDeTraspasos::problemas($conservados->concat($propuestos), $vehiculo);
+
+        if ($problemas !== []) {
+            return response()->json([
+                'message' => 'El historial no forma una cadena coherente.',
+                'problemas' => $problemas,
+            ], 422);
+        }
+
+        DB::transaction(function () use ($vehiculo, $propuestos) {
+            // Se van los historicos anteriores, incluida la asignacion inicial
+            // que el alta de la unidad escribio como punto de partida: cuando
+            // llega la carpeta real, esa suposicion sobra.
+            Traspaso::where('vehiculo_id', $vehiculo->id)
+                ->where('es_historico', true)
+                ->delete();
+
+            $propuestos->each->save();
+        });
+
+        return response()->json([
+            'message' => 'Historial de la unidad actualizado: ' . $propuestos->count() . ' cesión(es) registrada(s).',
         ], 200);
     }
 
@@ -69,7 +190,12 @@ class TraspasoController extends Controller
         $validados = $request->validate([
             'socio_nuevo_id' => [
                 'required',
-                Rule::exists('socios', 'id')->whereNull('deleted_at'),
+                // Un historico no puede recibir un cupo hoy: existe solo para
+                // constar en cesiones pasadas. Si la persona volvio a la
+                // compañia, primero hay que devolverla a socio operativo.
+                // El callback es necesario: ->where('historico', false) compila
+                // el false a cadena vacia y en PostgreSQL no coincide.
+                Rule::exists('socios', 'id')->whereNull('deleted_at')->where(fn ($q) => $q->where('historico', false)),
                 // Traspasar un cupo al mismo socio que ya lo tiene no es un
                 // traspaso: es un registro que ensucia el historial.
                 Rule::notIn([$vehiculo->socio_id]),

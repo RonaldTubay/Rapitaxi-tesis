@@ -76,6 +76,10 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
 
     // Solo el admin: gestion de personal interno, cuentas de socios y configuracion critica.
     Route::middleware('role:admin')->group(function () {
+        // Cargar la historia digitalizada de un cupo reescribe su cadena
+        // entera: solo el admin, y queda en la auditoria.
+        Route::put('vehiculos/{vehiculo}/historial', [TraspasoController::class, 'reemplazarHistorial']);
+
         Route::apiResource('usuarios', UsuarioController::class)->only(['index', 'store', 'update', 'destroy']);
         Route::post('socios/{socio}/cuenta', [SocioCuentaController::class, 'store']);
         Route::put('socios/{socio}/cuenta/estado', [SocioCuentaController::class, 'actualizarEstado']);

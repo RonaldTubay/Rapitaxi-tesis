@@ -206,8 +206,9 @@ const SociosScreen = () => {
       return;
     }
 
-    if (!isValidTelefonoEc(formData.telefono.trim())) {
-      setFormError('El teléfono es obligatorio: deben ser 10 dígitos y empezar en 0.');
+    // El telefono es opcional: solo se valida el formato si el usuario escribio algo.
+    if (formData.telefono.trim() !== '' && !isValidTelefonoEc(formData.telefono.trim())) {
+      setFormError('El teléfono debe tener 10 dígitos y empezar en 0, o quedar vacío.');
       setIsSubmitting(false);
       return;
     }
@@ -587,8 +588,8 @@ const SociosScreen = () => {
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-semibold text-slate-800 mb-1">Teléfono</label>
-                    <input type="text" name="telefono" value={formData.telefono} onChange={handleInputChange} required inputMode="numeric" pattern="[0-9]{10}" maxLength="10" className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-yellow-400 text-slate-700" placeholder="Telefono de 10 digitos" />
+                    <label className="block text-sm font-semibold text-slate-800 mb-1">Teléfono <span className="font-normal text-slate-400">(opcional)</span></label>
+                    <input type="text" name="telefono" value={formData.telefono} onChange={handleInputChange} inputMode="numeric" pattern="[0-9]{10}" maxLength="10" className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-yellow-400 text-slate-700" placeholder="10 dígitos, o déjalo vacío" />
                   </div>
                   <div>
                     <label className="block text-sm font-semibold text-slate-800 mb-1">Correo</label>

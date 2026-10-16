@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import VehiculosScreen from './VehiculosScreen';
+import { AuthProvider } from '../features/auth/AuthContext';
 
 vi.mock('../utils/feedback', () => ({
   showErrorToast: vi.fn(),
@@ -36,7 +37,7 @@ afterEach(() => {
 
 describe('papeles del vehículo', () => {
   it('muestra las vigencias y carga ambas fechas al editar', async () => {
-    render(<VehiculosScreen />);
+    render(<AuthProvider><VehiculosScreen /></AuthProvider>);
     expect(await screen.findByText('Matrícula: Vigente')).toBeTruthy();
     expect(screen.getByText('Habilitación: Vigente')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Editar unidad 012-07' }));

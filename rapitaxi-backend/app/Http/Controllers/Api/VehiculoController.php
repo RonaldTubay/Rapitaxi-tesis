@@ -26,12 +26,24 @@ class VehiculoController extends Controller
      * Todos opcionales: las carpetas de la cooperativa no estan completas por
      * igual y exigirlos impediria registrar una unidad cuyo papel no llego.
      */
+    /**
+     * De la matricula y la habilitacion solo se transcriben las fechas.
+     *
+     * El resto de lo que traen esos papeles (chasis, motor, clase, cilindraje,
+     * pasajeros, disco, capacidad de carga, segundo color, propietario y numero
+     * de resolucion) se capturaba y no lo leia nadie: ni el cuadro maestro, ni
+     * los avisos, ni ninguna pantalla. Para dejar constancia de esos datos esta
+     * el PDF subido al expediente, que ademas es la prueba.
+     *
+     * Las fechas son la excepcion porque mueven cosas: el estado Vigente/Por
+     * vencer/Vencida de la flota, el comando vencimientos:avisar y el plan de
+     * mantenimiento. Viven en la unidad y no en el documento para que un cupo
+     * del que todavia no hay PDF escaneado siga avisando de su caducidad.
+     */
     private const CAMPOS_DE_PAPELES = [
-        'color', 'color_secundario', 'disco', 'capacidad_carga',
-        'numero_chasis', 'numero_motor', 'clase', 'cilindraje', 'numero_pasajeros',
-        'fecha_matricula', 'fecha_caducidad_matricula', 'propietario_matricula',
-        'numero_resolucion_habilitacion', 'fecha_resolucion_habilitacion',
-        'fecha_caducidad_habilitacion',
+        'color',
+        'fecha_matricula', 'fecha_caducidad_matricula',
+        'fecha_resolucion_habilitacion', 'fecha_caducidad_habilitacion',
     ];
 
     /** @return array<string, mixed> */
@@ -42,19 +54,9 @@ class VehiculoController extends Controller
             // "Amarillo" dentro del codigo, asi que el acta decia dos y el
             // sistema uno inventado.
             'color' => ['nullable', 'string', 'max:30'],
-            'color_secundario' => ['nullable', 'string', 'max:30'],
-            'disco' => ['nullable', 'string', 'max:10'],
-            'capacidad_carga' => ['nullable', 'numeric', 'min:0', 'max:99.99'],
-            'numero_chasis' => ['nullable', 'string', 'max:30'],
-            'numero_motor' => ['nullable', 'string', 'max:30'],
-            'clase' => ['nullable', 'string', 'max:40'],
-            'cilindraje' => ['nullable', 'integer', 'min:600', 'max:9999'],
-            'numero_pasajeros' => ['nullable', 'integer', 'min:1', 'max:20'],
             'fecha_matricula' => ['nullable', 'date', 'before_or_equal:' . Calendario::hoyString()],
             // Una matricula puede estar caducada: por eso no se exige futura.
             'fecha_caducidad_matricula' => ['nullable', 'date', Rule::when($request->filled('fecha_matricula'), ['after:fecha_matricula'])],
-            'propietario_matricula' => ['nullable', 'string', 'max:120'],
-            'numero_resolucion_habilitacion' => ['nullable', 'string', 'max:60'],
             'fecha_resolucion_habilitacion' => ['nullable', 'date', 'before_or_equal:' . Calendario::hoyString()],
             'fecha_caducidad_habilitacion' => ['nullable', 'date', Rule::when($request->filled('fecha_resolucion_habilitacion'), ['after:fecha_resolucion_habilitacion'])],
         ];
@@ -118,14 +120,27 @@ class VehiculoController extends Controller
         ]);
         // Dentro de tus métodos store y update:
         $request->validate([
-            'socio_id'         => ['required', Rule::exists('socios', 'id')->whereNull('deleted_at')],
+            // Un historico no puede ser dueño de una unidad: existe solo para
+            // constar en el historial de cupos de otros.
+            //
+            // El filtro va como callback y no como ->where('historico', false):
+            // esa forma compila el false a la cadena vacia ('exists:socios,id,
+            // historico,""') y en PostgreSQL no coincide con un booleano.
+            'socio_id'         => ['required', Rule::exists('socios', 'id')->whereNull('deleted_at')->where(fn ($q) => $q->where('historico', false))],
             'numero_vehiculo'  => ['required', 'regex:/^[0-9]{3}-[0-9]{2}$/', Rule::unique('vehiculos', 'numero_vehiculo')->whereNull('deleted_at')],
             'placa'            => ['required', 'regex:/^[A-Z]{3}-[0-9]{4}$/', Rule::unique('vehiculos', 'placa')->whereNull('deleted_at')],
             'marca'            => 'required|string|max:50',
             'tipo_vehiculo'    => ['required', Rule::in(self::TIPOS_VEHICULO)],
             'combustible'      => ['required', Rule::in(self::COMBUSTIBLES)],
             'anio_fabricacion' => 'required|integer|min:1980|max:' . (date('Y') + 1),
-        ] + $this->reglasDeLosPapeles($request));
+            // Desde cuando la unidad es de este socio. Casi nunca es hoy: al
+            // cargar el archivo lo normal es que lleve años a su nombre, y la
+            // fecha real esta en la ultima carta de cesion de la carpeta.
+            'fecha_ingreso'    => ['nullable', 'date', 'before_or_equal:' . Calendario::hoyString()],
+        ] + $this->reglasDeLosPapeles($request), [
+            'fecha_ingreso.before_or_equal' => 'La fecha de ingreso del socio no puede ser futura.',
+            'socio_id.exists' => 'Ese socio no puede ser dueño de una unidad.',
+        ]);
 
         // Lista explicita en vez de $request->all(): asi nada que venga en el
         // cuerpo de la peticion llega al modelo sin estar previsto aqui.
@@ -144,11 +159,17 @@ class VehiculoController extends Controller
         // Primer eslabon del historial: sin esto, la cadena de una unidad
         // empezaria en su primer traspaso y no se sabria quien la tuvo al
         // principio.
+        //
+        // Va marcado como historico a proposito. No es un traspaso que el
+        // sistema presencio, sino el punto de partida que alguien declaro al
+        // digitalizar la unidad; si la carpeta resulta tener cesiones previas,
+        // esta suposicion tiene que poder ceder el sitio a la cadena real.
         Traspaso::create([
             'vehiculo_id' => $vehiculo->id,
             'socio_anterior_id' => null,
             'socio_nuevo_id' => $vehiculo->socio_id,
-            'fecha_traspaso' => Calendario::hoyString(),
+            'fecha_traspaso' => $request->input('fecha_ingreso') ?: Calendario::hoyString(),
+            'es_historico' => true,
             'observaciones' => 'Asignación inicial al registrar la unidad.',
             'registrado_por' => $request->user()?->id,
         ]);

@@ -1,9 +1,11 @@
 import { useCallback, useState, useEffect } from 'react';
-import { ArrowRightLeft, Search, Edit, Trash2, Loader2, AlertCircle, X, Save, Plus } from 'lucide-react';
+import { ArrowRightLeft, History, Search, Edit, Trash2, Loader2, AlertCircle, X, Save, Plus } from 'lucide-react';
 import { API_URL } from '../apiConfig';
 import Paginacion from '../components/Paginacion';
 import ColumnaOrdenable from '../components/ColumnaOrdenable';
 import TraspasoDeCupo from '../components/TraspasoDeCupo';
+import HistorialDelCupo from '../components/HistorialDelCupo';
+import { useAuth } from '../features/auth/AuthContext';
 import { showErrorToast, showSuccessToast } from '../utils/feedback';
 import { confirmDialog } from '../utils/confirmDialog';
 import { formatPlate, formatUnitNumber, limitText, onlyDigits } from '../utils/inputFormatters';
@@ -12,28 +14,25 @@ import { hoyLocal } from '../utils/fechas';
 // Igual a como la ANT/GAD clasifica "TIPO" en la resolucion de habilitacion.
 const TIPOS_VEHICULO = ['Sedán', 'Hatchback', 'SUV', 'Station Wagon', 'Furgoneta', 'Pickup', 'Van'];
 const COMBUSTIBLES = ['Gasolina', 'Diesel', 'GLP', 'Eléctrico', 'Híbrido'];
+// De la matricula y la habilitacion solo se transcriben las fechas. Lo demas que
+// traen esos papeles (chasis, motor, clase, cilindraje, pasajeros, disco,
+// capacidad de carga, segundo color, propietario y numero de resolucion) se
+// escribia y no lo leia nadie: para dejar constancia de esos datos esta el PDF
+// subido al expediente, que ademas es la prueba.
+//
+// Las fechas son otra cosa: mueven el estado de vigencia de la flota, los avisos
+// de vencimiento y el plan de mantenimiento.
 const PAPELES_VACIOS = {
-  color: '', color_secundario: '', disco: '', capacidad_carga: '',
-  numero_chasis: '', numero_motor: '', clase: '', cilindraje: '', numero_pasajeros: '',
-  fecha_matricula: '', fecha_caducidad_matricula: '', propietario_matricula: '',
-  numero_resolucion_habilitacion: '', fecha_resolucion_habilitacion: '', fecha_caducidad_habilitacion: '',
+  color: '',
+  fecha_matricula: '', fecha_caducidad_matricula: '',
+  fecha_resolucion_habilitacion: '', fecha_caducidad_habilitacion: '',
 };
 const CAMPOS_MATRICULA = [
-  { nombre: 'color', etiqueta: 'Color 1', maxLength: 30 },
-  { nombre: 'color_secundario', etiqueta: 'Color 2', maxLength: 30 },
-  { nombre: 'disco', etiqueta: 'N° de disco', maxLength: 10 },
-  { nombre: 'capacidad_carga', etiqueta: 'Capacidad de carga (t)', type: 'number', step: '0.01', min: 0, max: 99.99 },
-  { nombre: 'numero_chasis', etiqueta: 'Número de chasis', maxLength: 30 },
-  { nombre: 'numero_motor', etiqueta: 'Número de motor', maxLength: 30 },
-  { nombre: 'clase', etiqueta: 'Clase', maxLength: 40 },
-  { nombre: 'cilindraje', etiqueta: 'Cilindraje (cc)', type: 'number', min: 600, max: 9999 },
-  { nombre: 'numero_pasajeros', etiqueta: 'Número de pasajeros', type: 'number', min: 1, max: 20 },
-  { nombre: 'propietario_matricula', etiqueta: 'Propietario en la matrícula', maxLength: 120 },
+  { nombre: 'color', etiqueta: 'Color', maxLength: 30 },
   { nombre: 'fecha_matricula', etiqueta: 'Fecha de matrícula', type: 'date', max: () => hoyLocal() },
   { nombre: 'fecha_caducidad_matricula', etiqueta: 'Caducidad de matrícula', type: 'date' },
 ];
 const CAMPOS_HABILITACION = [
-  { nombre: 'numero_resolucion_habilitacion', etiqueta: 'Número de resolución', maxLength: 60 },
   { nombre: 'fecha_resolucion_habilitacion', etiqueta: 'Fecha de resolución', type: 'date', max: () => hoyLocal() },
   { nombre: 'fecha_caducidad_habilitacion', etiqueta: 'Caducidad de habilitación', type: 'date' },
 ];
@@ -59,12 +58,19 @@ const VehiculosScreen = () => {
     tipo_vehiculo: TIPOS_VEHICULO[0],
     combustible: COMBUSTIBLES[0],
     anio_fabricacion: '',
+    fecha_ingreso: '',
     ...PAPELES_VACIOS,
   });
 
   // El servidor pagina y ordena la flota.
   // La unidad cuyo historial de traspasos se esta viendo.
   const [unidadEnTraspaso, setUnidadEnTraspaso] = useState(null);
+
+  // La unidad cuyas cesiones anteriores se estan transcribiendo. Reescribir el
+  // historial digitalizado borra filas, asi que la API solo se lo permite al
+  // admin: el boton no se le ofrece a nadie mas.
+  const { role } = useAuth();
+  const [unidadEnHistorial, setUnidadEnHistorial] = useState(null);
 
   const [pagina, setPagina] = useState(1);
   const [porPagina, setPorPagina] = useState(25);
@@ -119,7 +125,7 @@ const VehiculosScreen = () => {
   };
 
   const openCreateModal = () => {
-    setFormData({ socio_id: '', numero_vehiculo: '', placa: '', marca: '', tipo_vehiculo: TIPOS_VEHICULO[0], combustible: COMBUSTIBLES[0], anio_fabricacion: '', ...PAPELES_VACIOS });
+    setFormData({ socio_id: '', numero_vehiculo: '', placa: '', marca: '', tipo_vehiculo: TIPOS_VEHICULO[0], combustible: COMBUSTIBLES[0], anio_fabricacion: '', fecha_ingreso: '', ...PAPELES_VACIOS });
     setEditingId(null);
     setFormError('');
     setIsModalOpen(true);
@@ -134,6 +140,9 @@ const VehiculosScreen = () => {
       tipo_vehiculo: v.tipo_vehiculo,
       combustible: v.combustible,
       anio_fabricacion: v.anio_fabricacion,
+      // No se edita: el campo solo aparece al dar de alta. Va aqui para que el
+      // formulario no pase de controlado a no controlado al abrirlo.
+      fecha_ingreso: '',
       ...Object.fromEntries(Object.keys(PAPELES_VACIOS).map((campo) => [campo, v[campo] ?? ''])),
     });
     setEditingId(v.id);
@@ -254,7 +263,7 @@ const VehiculosScreen = () => {
                     </td>
                     <td className="p-4">
                       <div className="font-medium text-slate-700">{v.marca} · {v.tipo_vehiculo}</div>
-                      <div className="text-xs text-slate-500">Año: {v.anio_fabricacion} | {v.combustible} | Color: Amarillo</div>
+                      <div className="text-xs text-slate-500">Año: {v.anio_fabricacion} | {v.combustible} | Color: {v.color || 'Amarillo'}</div>
                       <div className="flex flex-wrap gap-1 mt-1.5 text-[11px] font-semibold">
                         <span className={`rounded px-2 py-0.5 ${estiloVigencia(v.estado_matricula)}`}>Matrícula: {v.estado_matricula || 'Sin registrar'}</span>
                         <span className={`rounded px-2 py-0.5 ${estiloVigencia(v.estado_habilitacion)}`}>Habilitación: {v.estado_habilitacion || 'Sin registrar'}</span>
@@ -262,6 +271,9 @@ const VehiculosScreen = () => {
                     </td>
                     <td className="p-4 flex justify-center space-x-2">
                       <button onClick={() => setUnidadEnTraspaso(v)} title="Traspasos de esta unidad" className="p-2 text-slate-400 hover:text-yellow-600 hover:bg-yellow-50 rounded-lg"><ArrowRightLeft className="w-4 h-4" /></button>
+                      {role === 'admin' && (
+                        <button onClick={() => setUnidadEnHistorial(v)} title="Cargar las cesiones anteriores" className="p-2 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-lg"><History className="w-4 h-4" /></button>
+                      )}
                       <button onClick={() => openEditModal(v)} aria-label={`Editar unidad ${v.numero_vehiculo}`} className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg"><Edit className="w-4 h-4" /></button>
                       <button onClick={() => handleDelete(v.id)} className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg"><Trash2 className="w-4 h-4" /></button>
                     </td>
@@ -335,6 +347,17 @@ const VehiculosScreen = () => {
                     <label className="block text-sm font-semibold text-slate-800 mb-1">Año de Fabricación</label>
                     <input type="text" name="anio_fabricacion" value={formData.anio_fabricacion} onChange={handleInputChange} required inputMode="numeric" pattern="[0-9]{4}" maxLength="4" placeholder="Ej. 2018" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-yellow-400" />
                   </div>
+                  {editingId === null && (
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-800 mb-1">
+                        El socio la tiene desde <span className="font-normal text-slate-400">(opcional)</span>
+                      </label>
+                      <input type="date" name="fecha_ingreso" value={formData.fecha_ingreso} onChange={handleInputChange} max={hoyLocal()} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-yellow-400" />
+                      <p className="mt-1 text-xs text-slate-500">
+                        La fecha de la última carta de cesión. Si se deja vacía, se toma hoy.
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 <fieldset className="border-t border-slate-200 pt-4">
@@ -383,6 +406,14 @@ const VehiculosScreen = () => {
           socios={socios}
           onCerrar={() => setUnidadEnTraspaso(null)}
           onTraspasoHecho={fetchData}
+        />
+      )}
+
+      {unidadEnHistorial && (
+        <HistorialDelCupo
+          vehiculo={unidadEnHistorial}
+          onCerrar={() => setUnidadEnHistorial(null)}
+          onHistorialGuardado={fetchData}
         />
       )}
     </div>

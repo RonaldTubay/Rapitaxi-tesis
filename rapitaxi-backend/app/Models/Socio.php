@@ -22,8 +22,26 @@ class Socio extends Model
         'correo',
         'direccion',
         'estado',
+        'historico',
         'observaciones',
     ];
+
+    protected $casts = [
+        'historico' => 'boolean',
+    ];
+
+    /**
+     * Los socios de la operacion diaria: sin los que solo constan en el
+     * historial de cupos.
+     *
+     * Es el filtro por defecto de todo lo que mira la compañia hoy (listado,
+     * mora, selectores). El historial de traspasos es la excepcion: ahi los
+     * historicos tienen que aparecer, que es justo para lo que existen.
+     */
+    public function scopeOperativos($query)
+    {
+        return $query->where('historico', false);
+    }
 
     public function getActivitylogOptions(): LogOptions
     {
@@ -70,6 +88,13 @@ class Socio extends Model
 
     public function getEstadoPagoActualAttribute()
     {
+        // Quien solo consta en el historial de cupos no aporta desde hace años:
+        // llamarlo moroso seria falso. Sin esto, cargar el archivo fisico
+        // llenaba la pantalla de Socios de morosos que ya no son de la casa.
+        if ($this->historico) {
+            return 'No aplica';
+        }
+
         // El mes lo decide el calendario local: con UTC, el ultimo dia del mes
         // a las 19:00 ya contaba como el mes siguiente y el socio aparecia en mora.
         $hoy = Calendario::hoy();

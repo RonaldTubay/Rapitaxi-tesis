@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Mantenimiento;
-use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -127,7 +126,9 @@ class MantenimientoController extends Controller
     {
         $request->validate([
             'vehiculo_id'              => ['required', Rule::exists('vehiculos', 'id')->whereNull('deleted_at')],
-            'fecha_mantenimiento'      => 'required|date',
+            'fecha_mantenimiento'      => $request->estado === 'Programado'
+                ? 'required|date|after:' . Calendario::hoyString()
+                : 'nullable|date|in:' . Calendario::hoyString(),
             'tipo_mantenimiento'       => 'required|string|max:80',
             'mecanico'                 => 'nullable|string|max:80',
             'kilometraje_actual'       => 'nullable|integer|min:0|max:9999999',
@@ -137,22 +138,20 @@ class MantenimientoController extends Controller
             // Distinguirlos es lo que permite ver el historial de fallas de una unidad.
             'naturaleza'               => 'required|in:Preventivo,Correctivo',
             'observaciones'            => 'nullable|string|max:800',
-            'comprobante'              => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
+            'comprobante'              => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:2048',
         ]);
 
         if ($request->estado === 'Completado') {
             $request->validate([
-                // Un trabajo ya terminado no puede tener fecha futura.
-                'fecha_mantenimiento' => 'required|date|before_or_equal:' . Calendario::hoyString(),
                 'kilometraje_actual' => 'required|integer|min:1|max:9999999',
                 'observaciones' => 'required|string|max:800',
-                'comprobante' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120',
+                'comprobante' => 'required|file|mimes:pdf,jpg,jpeg,png|max:2048',
             ]);
 
             $this->validarKilometrajeNoRetrocede(
                 (int) $request->vehiculo_id,
                 (int) $request->kilometraje_actual,
-                (string) $request->fecha_mantenimiento
+                Calendario::hoyString()
             );
 
             if (in_array($request->tipo_mantenimiento, ['Cambio de Aceite', 'Frenos', 'Llantas'], true)) {
@@ -169,6 +168,8 @@ class MantenimientoController extends Controller
             'mecanico', 'kilometraje_actual', 'proximo_mantenimiento_km',
             'estado', 'naturaleza', 'observaciones',
         ]);
+        $datos['fecha_mantenimiento'] = $request->estado === 'Programado'
+            ? $request->fecha_mantenimiento : Calendario::hoyString();
 
         // Lo que registra el staff no pasa por revision, y nadie puede
         // mandar estos campos a mano en la peticion.
@@ -177,9 +178,15 @@ class MantenimientoController extends Controller
         $datos['motivo_rechazo'] = null;
 
         if ($request->estado !== 'Completado') {
-            $datos['kilometraje_actual'] = 0;
-            $datos['proximo_mantenimiento_km'] = null;
-            $datos['observaciones'] = null;
+            if ($request->filled('proximo_mantenimiento_km')) {
+                $request->validate([
+                    'kilometraje_actual' => 'required|integer|min:1|max:9999999',
+                    'proximo_mantenimiento_km' => 'integer|gt:kilometraje_actual|max:9999999',
+                ]);
+            }
+            $datos['kilometraje_actual'] = $request->kilometraje_actual ?: 0;
+            $datos['proximo_mantenimiento_km'] = $request->proximo_mantenimiento_km ?: null;
+            $datos['observaciones'] = trim((string) $request->observaciones) ?: $request->tipo_mantenimiento;
         }
 
         if ($request->hasFile('comprobante')) {
@@ -213,7 +220,7 @@ class MantenimientoController extends Controller
             'kilometraje_actual' => 'nullable|integer|min:0|max:9999999',
             'proximo_mantenimiento_km' => 'nullable|integer|min:0|max:9999999',
             'observaciones' => 'nullable|string|max:800',
-            'comprobante'   => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
+            'comprobante'   => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:2048',
         ]);
 
         if ($mantenimiento->estado === 'En Proceso' && $request->estado === 'Programado') {
@@ -224,19 +231,13 @@ class MantenimientoController extends Controller
             $request->validate([
                 'kilometraje_actual' => 'required|integer|min:1|max:9999999',
                 'observaciones' => 'required|string|max:800',
-                'comprobante' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120',
+                'comprobante' => 'required|file|mimes:pdf,jpg,jpeg,png|max:2048',
             ]);
-
-            // Si estaba programado para una fecha futura y se termino antes,
-            // la fecha real del trabajo es hoy.
-            if (Carbon::parse($mantenimiento->fecha_mantenimiento)->isFuture()) {
-                $mantenimiento->fecha_mantenimiento = Calendario::hoyString();
-            }
 
             $this->validarKilometrajeNoRetrocede(
                 (int) $mantenimiento->vehiculo_id,
                 (int) $request->kilometraje_actual,
-                (string) $mantenimiento->fecha_mantenimiento,
+                Calendario::hoyString(),
                 $mantenimiento->id
             );
 
@@ -248,6 +249,10 @@ class MantenimientoController extends Controller
         }
 
         $mantenimiento->estado = $request->estado;
+
+        if ($request->estado !== 'Programado') {
+            $mantenimiento->fecha_mantenimiento = Calendario::hoyString();
+        }
 
         if ($request->estado === 'Completado') {
             $mantenimiento->kilometraje_actual = $request->kilometraje_actual;

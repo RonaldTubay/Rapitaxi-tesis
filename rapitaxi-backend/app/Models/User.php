@@ -35,6 +35,16 @@ class User extends Authenticatable
      *
      * @var list<string>
      */
+    /**
+     * El correo de recuperacion lo arma nuestra notificacion, no la de Laravel:
+     * la de Laravel apunta a una ruta web de este backend, y la pantalla donde
+     * se escribe la contrasena vive en el frontend, en otro dominio.
+     */
+    public function sendPasswordResetNotification($token): void
+    {
+        $this->notify(new \App\Notifications\RestablecerContrasena($token));
+    }
+
     protected $hidden = [
         'password',
         'remember_token',

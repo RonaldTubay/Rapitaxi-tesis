@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, Outlet, Link, useLocation } from 'react-router-dom';
 import {
   CarFront, LayoutDashboard, Users, Wrench, FolderOpen,
-  FileText, ClipboardCheck, BookOpen, LogOut, Menu, DollarSign, Settings, X, UserPlus, ChevronDown, History, Sun, Moon
+  FileText, ClipboardCheck, BookOpen, LogOut, Menu, DollarSign, Settings, ShieldCheck, Building2, BellRing, X, UserPlus, ChevronDown, History, Sun, Moon
 } from 'lucide-react';
 
 // IMPORTAMOS TU NUEVO COMPONENTE DE NOTIFICACIONES
@@ -21,10 +21,11 @@ const MENU_STRUCTURE = [
     type: 'group', key: 'socios', icon: Users, label: 'Socios',
     items: [
       { icon: Users, label: 'Listado de Socios', path: '/socios' },
+      { icon: CarFront, label: 'Cupos y puestos', path: '/cupos' },
       { icon: FolderOpen, label: 'Expedientes', path: '/expedientes' },
-      { icon: FileText, label: 'Actas', path: '/actas' },
     ],
   },
+  { type: 'link', icon: FileText, label: 'Reportes', path: '/actas' },
   {
     type: 'group', key: 'flota', icon: CarFront, label: 'Flota',
     items: [
@@ -41,11 +42,18 @@ const MENU_STRUCTURE = [
     ],
   },
   {
-    type: 'group', key: 'administracion', icon: Settings, label: 'Administración', adminOnly: true,
+    type: 'group', key: 'administracion', icon: ShieldCheck, label: 'Administración', adminOnly: true,
     items: [
       { icon: UserPlus, label: 'Usuarios', path: '/usuarios' },
-      { icon: Settings, label: 'Configuración', path: '/configuracion' },
+      { icon: Building2, label: 'Datos de la compañía', path: '/administracion/empresa' },
       { icon: History, label: 'Auditoría', path: '/auditoria' },
+    ],
+  },
+  {
+    type: 'group', key: 'configuracion', icon: Settings, label: 'Configuración', adminOnly: true,
+    items: [
+      { icon: BellRing, label: 'Notificaciones', path: '/configuracion', section: 'notificaciones' },
+      { icon: Wrench, label: 'Frecuencias', path: '/configuracion', section: 'frecuencias' },
     ],
   },
 ];
@@ -109,6 +117,7 @@ const MainLayout = () => {
   };
 
   const menu = MENU_STRUCTURE.filter((entry) => !entry.adminOnly || user?.role === 'admin');
+  const seccionConfig = new URLSearchParams(location.search).get('seccion') ?? 'empresa';
 
   return (
     <div className="min-h-screen bg-slate-50 flex overflow-hidden font-sans">
@@ -163,6 +172,7 @@ const MainLayout = () => {
                 <button
                   type="button"
                   onClick={() => toggleGroup(entry.key)}
+                  aria-expanded={isOpen}
                   className={`flex items-center w-full px-3 py-3.5 rounded-xl transition-all duration-200 whitespace-nowrap
                     ${isGroupActive ? 'bg-slate-900 text-yellow-400 shadow-md' : 'text-slate-800 hover:bg-yellow-500 font-medium'}`}
                 >
@@ -178,11 +188,11 @@ const MainLayout = () => {
                 {isOpen && (
                   <div className="mt-1 space-y-1 pl-4">
                     {entry.items.map((item) => {
-                      const isActive = location.pathname === item.path;
+                      const isActive = location.pathname === item.path && (!item.section || seccionConfig === item.section);
                       return (
                         <Link
-                          key={item.path}
-                          to={item.path}
+                          key={item.section ?? item.path}
+                          to={item.section ? `${item.path}?seccion=${item.section}` : item.path}
                           onClick={closeOnMobile}
                           className={`flex items-center px-3 py-2.5 rounded-lg text-sm transition-all duration-200 whitespace-nowrap
                             ${isActive ? 'bg-slate-900 text-yellow-400' : 'text-slate-700 hover:bg-yellow-500/70 font-medium'}`}
@@ -236,7 +246,7 @@ const MainLayout = () => {
             {/* Opcional: Info del usuario */}
             <div className="hidden md:flex flex-col text-right ml-2 border-l border-slate-200 pl-4">
               <span className="text-sm font-bold text-slate-800">{user?.name || 'Administración'}</span>
-              <span className="text-xs text-slate-500 font-medium capitalize">{user?.role || 'En línea'}</span>
+              <span className="text-xs text-slate-500 font-medium">{user?.role === 'operador' ? 'Secretario/a' : user?.role === 'admin' ? 'Administrador' : user?.role || 'En línea'}</span>
             </div>
           </div>
         </header>

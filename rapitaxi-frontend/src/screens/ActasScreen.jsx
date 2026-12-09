@@ -163,7 +163,7 @@ const ActasScreen = () => {
             <thead>
               <tr className="bg-slate-100 print:bg-gray-200">
                 <th className="border border-slate-900 p-2 text-center uppercase">N° Vehi</th>
-                <th className="border border-slate-900 p-2 text-center uppercase">Placa</th>
+                <th className="border border-slate-900 p-2 text-center uppercase">Placa o RAMV</th>
                 <th className="border border-slate-900 p-2 text-left uppercase">Nombre Accionista</th>
                 <th className="border border-slate-900 p-2 text-center uppercase">Año Model</th>
                 <th className="border border-slate-900 p-2 text-center uppercase">Ult. Revision</th>
@@ -176,7 +176,7 @@ const ActasScreen = () => {
               {data.map((row, i) => (
                 <tr key={i}>
                   <td className="border border-slate-900 p-2 font-bold text-center">{row.numero_vehiculo || '---'}</td>
-                  <td className="border border-slate-900 p-2 font-mono text-center">{row.placa || '---'}</td>
+                  <td className="border border-slate-900 p-2 font-mono text-center">{row.sin_vehiculo ? 'Sin vehículo' : row.placa || row.ramv || '---'}</td>
                   <td className="border border-slate-900 p-2 font-medium">{row.accionista}</td>
                   <td className="border border-slate-900 p-2 text-center">{row.anio_model || '---'}</td>
                   <td className="border border-slate-900 p-2 text-center text-slate-600 uppercase">

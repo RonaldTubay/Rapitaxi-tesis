@@ -7,6 +7,8 @@ use App\Models\Socio;
 use App\Models\Traspaso;
 use App\Models\Vehiculo;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\CreaEscenarioApi;
 use Tests\TestCase;
 
@@ -76,6 +78,60 @@ class TraspasoDeCupoTest extends TestCase
         $this->assertSame('Quien Recibe', $historial->json('unidad.socio_actual.nombre'));
         $this->assertSame('Quien Entrega', $historial->json('traspasos.0.socio_anterior.nombre'));
         $this->assertSame('RES-2026-014', $historial->json('traspasos.0.numero_resolucion'));
+    }
+
+    public function test_registra_socio_nuevo_y_acta_en_un_solo_traspaso(): void
+    {
+        Storage::fake('s3');
+        $token = $this->tokenDe($this->crearUsuario('admin'));
+        $entrega = $this->crearSocio();
+        $unidad = $this->unidadDe($entrega);
+        $cedula = $this->cedulaValida(992);
+
+        $respuesta = $this->api($token)->post("/api/vehiculos/{$unidad->id}/traspasos", [
+            'socio_nuevo' => [
+                'nombre' => 'Nueva Persona Socia',
+                'cedula' => $cedula,
+                'correo' => 'nueva.persona@rapitaxi.test',
+            ],
+            'fecha_traspaso' => $this->enDias(0),
+            'archivo_acta' => UploadedFile::fake()->create('acta.pdf', 100, 'application/pdf'),
+        ])->assertCreated();
+
+        $nuevo = Socio::where('cedula', $cedula)->firstOrFail();
+        $this->assertSame($nuevo->id, $unidad->fresh()->socio_id);
+        $this->assertSame($nuevo->id, $respuesta->json('traspaso.socio_nuevo_id'));
+        $acta = Expediente::findOrFail($respuesta->json('traspaso.expediente_id'));
+        $this->assertSame($nuevo->id, $acta->socio_id);
+        $this->assertSame('cambio_socio', $acta->tipo_expediente);
+        Storage::disk('s3')->assertExists($acta->ruta_archivo);
+        $this->api($token)->getJson("/api/vehiculos/{$unidad->id}/traspasos")
+            ->assertOk()->assertJsonPath('traspasos.0.expediente.id', $acta->id);
+    }
+
+    public function test_rechaza_socio_duplicado_y_acta_demasiado_grande_sin_cambiar_la_unidad(): void
+    {
+        Storage::fake('s3');
+        $token = $this->tokenDe($this->crearUsuario('admin'));
+        $entrega = $this->crearSocio();
+        $unidad = $this->unidadDe($entrega);
+
+        $this->api($token)->post("/api/vehiculos/{$unidad->id}/traspasos", [
+            'socio_nuevo' => ['nombre' => 'Otra Persona', 'cedula' => $entrega->cedula, 'correo' => 'otra@rapitaxi.test'],
+            'fecha_traspaso' => $this->enDias(0),
+            'archivo_acta' => UploadedFile::fake()->create('acta.pdf', 100, 'application/pdf'),
+        ])->assertStatus(422)->assertJsonValidationErrors('socio_nuevo.cedula');
+
+        $this->api($token)->post("/api/vehiculos/{$unidad->id}/traspasos", [
+            'socio_nuevo' => ['nombre' => 'Otra Persona', 'cedula' => $this->cedulaValida(993), 'correo' => 'otra@rapitaxi.test'],
+            'fecha_traspaso' => $this->enDias(0),
+            'archivo_acta' => UploadedFile::fake()->create('acta.pdf', 5200, 'application/pdf'),
+        ])->assertStatus(422)->assertJsonValidationErrors('archivo_acta');
+
+        $this->assertSame($entrega->id, $unidad->fresh()->socio_id);
+        $this->assertSame(1, Socio::count());
+        $this->assertSame(0, Traspaso::count());
+        $this->assertSame(0, Expediente::count());
     }
 
     // Esta es la que sostiene todo lo demas: si el formulario de vehiculos

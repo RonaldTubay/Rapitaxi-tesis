@@ -171,6 +171,7 @@ const RevisionesScreen = () => {
     const payload = {
       vehiculo_id: formData.vehiculo_id,
       fecha_revision: formData.fecha_revision,
+      fecha_vencimiento: formData.estado === 'Aprobada' ? formData.fecha_vencimiento : null,
       // Si eligió "Otro", mandamos lo que escribió, si no, mandamos la opción del selector
       tipo: formData.tipo === 'Otro' ? formData.tipo_personalizado : formData.tipo,
       estado: formData.estado,
@@ -303,7 +304,7 @@ const RevisionesScreen = () => {
                     </td>
                     <td className="p-4">
                       <div className="font-bold text-slate-800">Vehi: {rev.vehiculo?.numero_vehiculo}</div>
-                      <div className="text-xs text-slate-500 font-mono">Placa: {rev.vehiculo?.placa}</div>
+                      <div className="text-xs text-slate-500 font-mono">{rev.vehiculo?.identificador ?? rev.vehiculo?.placa}</div>
                     </td>
                     <td className="p-4 font-semibold text-slate-700">
                         {/* Se renderiza el tipo tal como viene de la BD */}
@@ -344,7 +345,7 @@ const RevisionesScreen = () => {
                   <select name="vehiculo_id" value={formData.vehiculo_id} onChange={handleInputChange} required className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-yellow-400 text-slate-700">
                     <option value="" disabled>-- Seleccione la unidad --</option>
                     {vehiculos.map(v => (
-                      <option key={v.id} value={v.id}>{v.numero_vehiculo} | Placa: {v.placa} ({v.socio?.nombre})</option>
+                      <option key={v.id} value={v.id}>{v.numero_vehiculo} | {v.identificador ?? v.placa} ({v.socio?.nombre})</option>
                     ))}
                   </select>
                 </div>

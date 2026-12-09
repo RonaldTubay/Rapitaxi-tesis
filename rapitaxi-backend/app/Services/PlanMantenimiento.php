@@ -55,6 +55,7 @@ class PlanMantenimiento
                 'id' => $vehiculo->id,
                 'numero_vehiculo' => $vehiculo->numero_vehiculo,
                 'placa' => $vehiculo->placa,
+                'identificador' => $vehiculo->identificador,
                 'marca' => $vehiculo->marca,
                 'tipo_vehiculo' => $vehiculo->tipo_vehiculo,
                 'matricula' => [

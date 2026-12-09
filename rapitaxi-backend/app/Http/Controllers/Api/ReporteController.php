@@ -32,6 +32,15 @@ class ReporteController extends Controller
                     order by t2.fecha_traspaso desc, t2.id desc
                     limit 1
                 )');
+            $ultimoTraspasoCupo = DB::table('traspasos as t1')
+                ->select('t1.cupo_id', 't1.numero_resolucion', 't1.fecha_traspaso')
+                ->whereNotNull('t1.cupo_id')
+                ->whereRaw('t1.id = (
+                    select t2.id from traspasos t2
+                    where t2.cupo_id = t1.cupo_id
+                    order by t2.fecha_traspaso desc, t2.id desc
+                    limit 1
+                )');
 
             $revisiones = DB::table('revisiones')
                 ->select('vehiculo_id')
@@ -51,28 +60,38 @@ class ReporteController extends Controller
                 ->groupBy('socio_id');
 
             $reporte = DB::table('socios as s')
+                ->leftJoin('cupos as c', 's.id', '=', 'c.socio_id')
                 ->leftJoin('vehiculos as v', function ($join) {
-                    $join->on('s.id', '=', 'v.socio_id')->whereNull('v.deleted_at');
+                    $join->whereNull('v.deleted_at')->where(function ($q) {
+                        $q->on('v.cupo_id', '=', 'c.id')
+                            ->orOn(function ($legacy) {
+                                $legacy->on('v.socio_id', '=', 's.id')
+                                    ->whereNull('c.id')->whereNull('v.cupo_id');
+                            });
+                    });
                 })
                 ->leftJoinSub($revisiones, 'r', 'v.id', '=', 'r.vehiculo_id')
                 ->leftJoinSub($aportaciones, 'a', 's.id', '=', 'a.socio_id')
                 ->leftJoinSub($ultimoTraspaso, 'tr', 'v.id', '=', 'tr.vehiculo_id')
+                ->leftJoinSub($ultimoTraspasoCupo, 'tc', 'c.id', '=', 'tc.cupo_id')
                 // Esta consulta es SQL crudo (no Eloquent), asi que el borrado
                 // suave no se aplica solo: hay que excluirlo a mano.
                 ->whereNull('s.deleted_at')
                 ->select(
-                    'v.numero_vehiculo',
+                    DB::raw('COALESCE(c.numero, v.numero_vehiculo) as numero_vehiculo'),
                     'v.placa',
+                    'v.ramv',
+                    DB::raw('CASE WHEN c.id IS NOT NULL AND v.id IS NULL THEN 1 ELSE 0 END as sin_vehiculo'),
                     's.nombre as accionista',
                     'v.anio_fabricacion as anio_model',
                     'r.ultima_fecha as fecha_ult_revision',
-                    'tr.numero_resolucion as resolucion_traspaso',
-                    'tr.fecha_traspaso as fecha_traspaso',
+                    DB::raw('COALESCE(tc.numero_resolucion, tr.numero_resolucion) as resolucion_traspaso'),
+                    DB::raw('COALESCE(tc.fecha_traspaso, tr.fecha_traspaso) as fecha_traspaso'),
                     's.observaciones',
                     // Corrección específica para motor PostgreSQL
                     DB::raw("CASE WHEN COALESCE(a.pagos_mes, 0) > 0 THEN 'Al día' ELSE 'En mora' END as estado_aportacion")
                 )
-                ->orderBy('v.numero_vehiculo', 'asc')
+                ->orderBy('numero_vehiculo', 'asc')
                 ->get();
 
             return response()->json($reporte, 200);

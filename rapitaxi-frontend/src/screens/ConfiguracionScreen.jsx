@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Settings, BellRing, Wrench, Save, Loader2, Building2 } from 'lucide-react';
+import { Navigate, useSearchParams } from 'react-router-dom';
+import { Settings, BellRing, Wrench, Save, Loader2, Building2, ChevronDown } from 'lucide-react';
 import { areToastsEnabled, setToastsEnabled, showSuccessToast, showErrorToast } from '../utils/feedback';
 import { apiClient, ApiError } from '../lib/apiClient';
 import { onlyDigits } from '../utils/inputFormatters';
@@ -27,7 +28,39 @@ const CampoEmpresa = ({ etiqueta, valor, onChange, error, ayuda, ...props }) => 
   </label>
 );
 
-const ConfiguracionScreen = () => {
+const SeccionAjustes = ({ id, titulo, descripcion, Icono, abierta, fija = false, onToggle, children }) => {
+  const encabezado = (
+    <>
+      <span>
+        <span className="flex items-center font-bold text-slate-800">
+          <Icono className="mr-2 h-5 w-5 flex-shrink-0 text-yellow-600" /> {titulo}
+        </span>
+        <span className="mt-1 block text-xs text-slate-500">{descripcion}</span>
+      </span>
+      {!fija && <ChevronDown className={`h-5 w-5 flex-shrink-0 text-slate-600 transition-transform ${abierta ? 'rotate-180' : ''}`} />}
+    </>
+  );
+
+  return (
+    <section className="mb-4 max-w-4xl overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-sm">
+      {fija
+        ? <div className="flex w-full items-center justify-between gap-4 p-4 sm:p-6">{encabezado}</div>
+        : <button type="button" onClick={onToggle} aria-expanded={abierta} aria-controls={`ajustes-${id}`}
+            className={`flex w-full items-center justify-between gap-4 p-4 text-left transition-colors hover:bg-slate-50 sm:p-6 ${abierta ? 'bg-yellow-50' : ''}`}
+          >{encabezado}</button>}
+      {(fija || abierta) && <div id={`ajustes-${id}`} className="border-t border-slate-100">{children}</div>}
+    </section>
+  );
+};
+
+const ConfiguracionScreen = ({ soloEmpresa = false }) => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const seccionParam = searchParams.get('seccion');
+  const seccionAbierta = seccionParam === 'cerrado' ? null
+    : ['notificaciones', 'frecuencias'].includes(seccionParam) ? seccionParam : 'notificaciones';
+  const alternarSeccion = (seccion) => setSearchParams(
+    { seccion: seccionAbierta === seccion ? 'cerrado' : seccion }, { replace: true }
+  );
   const [toastEnabled, setToastEnabled] = useState(areToastsEnabled());
   const [empresa, setEmpresa] = useState(null);
   const [isLoadingEmpresa, setIsLoadingEmpresa] = useState(true);
@@ -38,18 +71,20 @@ const ConfiguracionScreen = () => {
   const [isSavingFrecuencias, setIsSavingFrecuencias] = useState(false);
 
   useEffect(() => {
+    if (soloEmpresa) return;
     apiClient.get('/configuraciones-mantenimiento')
       .then((data) => setFrecuencias(data))
       .catch(() => showErrorToast('No se pudieron cargar las frecuencias de mantenimiento.'))
       .finally(() => setIsLoadingFrecuencias(false));
-  }, []);
+  }, [soloEmpresa]);
 
   useEffect(() => {
+    if (!soloEmpresa) return;
     obtenerEmpresa()
       .then((datos) => setEmpresa({ ...datos }))
       .catch(() => showErrorToast('No se pudieron cargar los datos de la compañía.'))
       .finally(() => setIsLoadingEmpresa(false));
-  }, []);
+  }, [soloEmpresa]);
 
   const handleEmpresaChange = (campo, valor) => {
     setEmpresa((actual) => ({ ...actual, [campo]: valor }));
@@ -126,30 +161,31 @@ const ConfiguracionScreen = () => {
     }
   };
 
+  if (!soloEmpresa && seccionParam === 'empresa') {
+    return <Navigate to="/administracion/empresa" replace />;
+  }
+
   return (
     <div className="p-4 sm:p-6 lg:p-10">
       <div className="mb-8">
         <h2 className="text-2xl sm:text-3xl font-bold text-slate-800 flex items-center">
-          <Settings className="w-8 h-8 mr-3 text-slate-700" /> Ajustes del Sistema
+          {soloEmpresa
+            ? <><Building2 className="w-8 h-8 mr-3 text-slate-700" /> Datos de la compañía</>
+            : <><Settings className="w-8 h-8 mr-3 text-slate-700" /> Configuración</>}
         </h2>
         <p className="text-slate-500 mt-1">
-          Preferencias generales de la aplicacion administrativa.
+          {soloEmpresa ? 'Información oficial de la compañía.' : 'Elige qué apartado quieres revisar o modificar.'}
         </p>
       </div>
 
       {/* Datos de la compania. Estaban escritos a mano en el dashboard y en el
           cuadro maestro, asi que instalarlo en otra cooperativa obligaba a
           editar el codigo fuente. */}
-      <div className="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden max-w-4xl mb-6">
-        <div className="p-4 sm:p-6 border-b border-slate-100">
-          <h3 className="font-bold text-slate-800 flex items-center">
-            <Building2 className="w-5 h-5 mr-2 text-yellow-500" /> Datos de la compañía
-          </h3>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Encabezan el panel y el cuadro maestro de flota. Los nombres de gerencia y secretaría salen al pie de los documentos impresos.
-          </p>
-        </div>
-
+      {soloEmpresa && <SeccionAjustes
+        id="empresa" titulo="Datos de la compañía" Icono={Building2}
+        descripcion="Encabezan el panel y el cuadro maestro; los nombres de gerencia y secretaría salen en los impresos."
+        abierta fija
+      >
         {isLoadingEmpresa ? (
           <div className="p-10 text-center"><Loader2 className="w-7 h-7 animate-spin mx-auto text-yellow-500" /></div>
         ) : (
@@ -297,17 +333,15 @@ const ConfiguracionScreen = () => {
             </div>
           </>
         )}
-      </div>
-      <div className="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden max-w-4xl divide-y divide-slate-100">
-        <div className="p-4 sm:p-6 bg-white flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="font-bold text-slate-800 flex items-center">
-              <BellRing className="w-5 h-5 mr-2 text-yellow-500" /> Notificaciones emergentes
-            </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Activa o desactiva los mensajes breves que aparecen al completar acciones exitosas.
-            </p>
-          </div>
+      </SeccionAjustes>}
+      {!soloEmpresa && <>
+      <SeccionAjustes
+        id="notificaciones" titulo="Notificaciones emergentes" Icono={BellRing}
+        descripcion="Mensajes breves que aparecen al completar acciones exitosas."
+        abierta={seccionAbierta === 'notificaciones'} onToggle={() => alternarSeccion('notificaciones')}
+      >
+        <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <p className="text-sm text-slate-600">Mostrar avisos al completar acciones.</p>
           <label className="inline-flex cursor-pointer items-center gap-3">
             <span className="text-sm font-bold text-slate-600">{toastEnabled ? 'Activadas' : 'Desactivadas'}</span>
             <input
@@ -319,20 +353,15 @@ const ConfiguracionScreen = () => {
             <span className="relative h-7 w-12 rounded-full bg-slate-200 transition-colors after:absolute after:left-1 after:top-1 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:bg-[#FFCC00] peer-checked:after:translate-x-5"></span>
           </label>
         </div>
-      </div>
+      </SeccionAjustes>
 
       {/* Frecuencias de mantenimiento: de aqui sale el aviso que cada socio
           ve en su portal para cada una de sus unidades. */}
-      <div className="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden max-w-4xl mt-6">
-        <div className="p-4 sm:p-6 border-b border-slate-100">
-          <h3 className="font-bold text-slate-800 flex items-center">
-            <Wrench className="w-5 h-5 mr-2 text-yellow-500" /> Frecuencia de mantenimientos
-          </h3>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Cada cuánto le toca a una unidad cada trabajo, y con cuántos días de anticipación avisarle al socio en su portal.
-          </p>
-        </div>
-
+      <SeccionAjustes
+        id="frecuencias" titulo="Frecuencia de mantenimientos" Icono={Wrench}
+        descripcion="Cada cuánto toca cada trabajo y con cuántos días de anticipación se avisa al socio."
+        abierta={seccionAbierta === 'frecuencias'} onToggle={() => alternarSeccion('frecuencias')}
+      >
         {isLoadingFrecuencias ? (
           <div className="p-10 text-center"><Loader2 className="w-7 h-7 animate-spin mx-auto text-yellow-500" /></div>
         ) : (
@@ -393,7 +422,8 @@ const ConfiguracionScreen = () => {
             </div>
           </>
         )}
-      </div>
+      </SeccionAjustes>
+      </>}
     </div>
   );
 };

@@ -12,8 +12,15 @@ import { confirmDialog } from '../utils/confirmDialog';
 import { limitText, onlyDigits } from '../utils/inputFormatters';
 import Paginacion from '../components/Paginacion';
 import ColumnaOrdenable from '../components/ColumnaOrdenable';
+import BuscadorVehiculo from '../components/BuscadorVehiculo';
 
 const ESTADOS_VALIDOS = ['Todos', 'Programado', 'En Proceso', 'Completado'];
+const MAX_COMPROBANTE_MB = 2;
+const mananaLocal = () => {
+  const fecha = new Date(`${hoyLocal()}T12:00:00`);
+  fecha.setDate(fecha.getDate() + 1);
+  return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`;
+};
 
 const MantenimientoScreen = () => {
   // El dashboard enlaza aqui con ?estado= y ?search=, para que al pulsar una
@@ -35,6 +42,7 @@ const MantenimientoScreen = () => {
   const [porPagina, setPorPagina] = useState(25);
   const [orden, setOrden] = useState({ campo: 'created_at', direccion: 'desc' });
   const [meta, setMeta] = useState(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   // La bandeja se pide aparte: un pendiente que caiga en la pagina 3 tiene
   // que verse igual, o nadie lo revisaria nunca.
   const [pendientesRevision, setPendientesRevision] = useState([]);
@@ -131,7 +139,7 @@ const MantenimientoScreen = () => {
     let vigente = true;
     const temporizador = setTimeout(() => { fetchData(() => vigente); }, searchTerm ? 500 : 0);
     return () => { vigente = false; clearTimeout(temporizador); };
-  }, [fetchData, searchTerm]);
+  }, [fetchData, searchTerm, refreshKey]);
 
   // Reordenar o cambiar el tamaño de pagina tambien vuelve al principio.
   const handleOrdenar = (nuevo) => { setOrden(nuevo); setPagina(1); };
@@ -164,6 +172,10 @@ const MantenimientoScreen = () => {
     };
     let updatedForm = { ...formData, [name]: formatters[name] ? formatters[name](value) : value };
 
+    if (name === 'estado') {
+      updatedForm.fecha_mantenimiento = value === 'Programado' ? mananaLocal() : hoyLocal();
+    }
+
     if (name === 'tipo_mantenimiento') {
       updatedForm.detalle_1 = '';
       updatedForm.detalle_2 = '';
@@ -184,7 +196,17 @@ const MantenimientoScreen = () => {
     setFormData(updatedForm);
   };
 
-  const handleFileChange = (e) => setFile(e.target.files[0]);
+  const handleFileChange = (e) => {
+    const elegido = e.target.files[0] || null;
+    if (elegido && elegido.size > MAX_COMPROBANTE_MB * 1024 * 1024) {
+      setFormError(`El comprobante no puede superar ${MAX_COMPROBANTE_MB} MB.`);
+      setFile(null);
+      e.target.value = '';
+      return;
+    }
+    setFormError('');
+    setFile(elegido);
+  };
 
   const getApiErrorMessage = (errorData, fallback = 'No se pudo guardar el registro.') => {
     if (errorData?.errors) {
@@ -390,6 +412,10 @@ const MantenimientoScreen = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!formData.vehiculo_id) {
+      setFormError('Selecciona una unidad de la lista.');
+      return;
+    }
     setIsSubmitting(true);
     setFormError('');
 
@@ -455,9 +481,10 @@ const MantenimientoScreen = () => {
 
     const data = new FormData();
     Object.keys(formData).forEach(key => {
-      if (key !== 'tipo_personalizado' && key !== 'detalle_1' && key !== 'detalle_2' && key !== 'observaciones') {
+      if (key !== 'tipo_personalizado' && key !== 'detalle_1' && key !== 'detalle_2' && key !== 'observaciones'
+        && (key !== 'fecha_mantenimiento' || formData.estado === 'Programado')) {
         if (key === 'tipo_mantenimiento') {
-          data.append(key, formData.tipo_mantenimiento === 'Otro' ? formData.tipo_personalizado : formData.tipo_mantenimiento);
+          data.append(key, formData.tipo_mantenimiento === 'Otro' ? formData.tipo_personalizado.trim() : formData.tipo_mantenimiento);
         } else {
           data.append(key, formData[key] || ''); 
         }
@@ -467,6 +494,8 @@ const MantenimientoScreen = () => {
     if (formData.estado === 'Completado') {
       data.append('observaciones', observacionesEnriquecidas);
       data.append('comprobante', file);
+    } else if (formData.observaciones.trim()) {
+      data.append('observaciones', formData.observaciones.trim());
     }
 
     try {
@@ -478,8 +507,8 @@ const MantenimientoScreen = () => {
       });
 
       if (response.ok) {
-        const result = await response.json();
-        setMantenimientos([result.mantenimiento, ...mantenimientos]);
+        await response.json();
+        setRefreshKey((actual) => actual + 1);
         setIsModalOpen(false);
         setFile(null);
         showSuccessToast('Mantenimiento registrado exitosamente.');
@@ -506,7 +535,7 @@ const MantenimientoScreen = () => {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if(response.ok) {
-        setMantenimientos(mantenimientos.filter(m => m.id !== id));
+        setRefreshKey((actual) => actual + 1);
         showSuccessToast('Mantenimiento eliminado exitosamente.');
       }
     } catch { showErrorToast('Error al eliminar.'); }
@@ -567,8 +596,8 @@ const MantenimientoScreen = () => {
       }
 
       if (response.ok) {
-        const result = await response.json();
-        setMantenimientos(mantenimientos.map(m => m.id === id ? result.mantenimiento : m));
+        await response.json();
+        setRefreshKey((actual) => actual + 1);
         setIsUploadModalOpen(false);
         showSuccessToast('Estado de mantenimiento actualizado exitosamente.');
       } else {
@@ -893,11 +922,11 @@ const MantenimientoScreen = () => {
               
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 p-4 bg-slate-50 rounded-2xl border border-slate-100">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold mb-1 uppercase text-slate-400">Seleccionar Vehículo</label>
-                  <select name="vehiculo_id" value={formData.vehiculo_id} onChange={handleInputChange} required className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-yellow-400 font-semibold text-slate-700 shadow-sm">
-                    <option value="">-- Elija la unidad --</option>
-                    {vehiculos.map(v => <option key={v.id} value={v.id}>Unidad {v.numero_vehiculo} | Placa: {v.placa} ({v.socio?.nombre})</option>)}
-                  </select>
+                  <BuscadorVehiculo
+                    vehiculos={vehiculos}
+                    value={formData.vehiculo_id}
+                    onSelect={(vehiculo_id) => setFormData((actual) => ({ ...actual, vehiculo_id }))}
+                  />
                 </div>
                 
                 <div className="flex flex-col gap-2 sm:col-span-2 md:col-span-1">
@@ -908,19 +937,24 @@ const MantenimientoScreen = () => {
                   </select>
                   
                   {formData.tipo_mantenimiento === 'Otro' && (
-                    <input type="text" name="tipo_personalizado" value={formData.tipo_personalizado} onChange={handleInputChange} maxLength="80" placeholder="Especifique el trabajo..." className="w-full px-4 py-2 bg-yellow-50 border border-yellow-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-yellow-400 mt-1" />
+                    <div className="mt-1">
+                      <label htmlFor="tipo-personalizado-staff" className="block text-xs font-bold text-slate-600 mb-1">Nombre del trabajo</label>
+                      <input id="tipo-personalizado-staff" type="text" name="tipo_personalizado" value={formData.tipo_personalizado} onChange={handleInputChange} required maxLength="80" placeholder="Especifique el trabajo..." className="w-full px-4 py-2 bg-yellow-50 border border-yellow-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-yellow-400" />
+                    </div>
                   )}
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold mb-1 uppercase text-slate-400">Fecha de Ingreso</label>
-                  <input type="date" name="fecha_mantenimiento" value={formData.fecha_mantenimiento} onChange={handleInputChange} className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-yellow-400 font-semibold text-slate-700 shadow-sm" />
-                </div>
+                {formData.estado === 'Programado' && (
+                  <div>
+                    <label className="block text-xs font-bold mb-1 uppercase text-slate-400">Fecha programada</label>
+                    <input type="date" name="fecha_mantenimiento" value={formData.fecha_mantenimiento} min={mananaLocal()} onChange={handleInputChange} required className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-yellow-400 font-semibold text-slate-700 shadow-sm" />
+                  </div>
+                )}
               </div>
 
-              <div className={formData.estado === 'Completado' ? 'grid grid-cols-1 sm:grid-cols-2 gap-5 mt-4' : 'hidden'}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 mt-4">
                 <div>
-                  <label className="block text-xs font-bold mb-1 uppercase text-slate-400">Kilometraje Actual</label>
+                  <label className="block text-xs font-bold mb-1 uppercase text-slate-400">Kilometraje Actual {formData.estado !== 'Completado' && '(opcional)'}</label>
                   <input type="text" inputMode="numeric" name="kilometraje_actual" value={formData.kilometraje_actual} onChange={handleInputChange} required={formData.estado === 'Completado'} maxLength="7" placeholder="Ej. 45000" className="w-full px-4 py-3 bg-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-yellow-400 font-mono text-slate-700" />
                 </div>
 
@@ -933,7 +967,7 @@ const MantenimientoScreen = () => {
                   </div>
                 )}
 
-                {renderCamposDinamicos()}
+                {formData.estado === 'Completado' && renderCamposDinamicos()}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 mt-4 pt-4 border-t border-slate-100">
@@ -956,9 +990,9 @@ const MantenimientoScreen = () => {
                   </select>
                 </div>
                 
-                <div className={formData.estado === 'Completado' ? 'sm:col-span-2' : 'hidden'}>
-                  <label className="block text-xs font-bold mb-1 uppercase text-slate-400">Observaciones Generales</label>
-                  <textarea name="observaciones" value={formData.observaciones} onChange={handleInputChange} rows="3" maxLength="500" required={formData.estado === 'Completado'} placeholder="Descripcion del trabajo realizado a la unidad." className="w-full px-4 py-3 bg-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-yellow-400 text-slate-700"></textarea>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold mb-1 uppercase text-slate-400">Detalle del trabajo {formData.estado !== 'Completado' && '(opcional)'}</label>
+                  <textarea name="observaciones" value={formData.observaciones} onChange={handleInputChange} rows="3" maxLength="500" required={formData.estado === 'Completado'} placeholder="Describe el trabajo; el socio verá este detalle al finalizarlo." className="w-full px-4 py-3 bg-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-yellow-400 text-slate-700"></textarea>
                 </div>
 
                 <div className={formData.estado === 'Completado' ? 'sm:col-span-2' : 'hidden'}>
@@ -967,7 +1001,7 @@ const MantenimientoScreen = () => {
                     <input type="file" onChange={handleFileChange} accept="image/jpeg,image/png,application/pdf" required={formData.estado === 'Completado'} className="absolute inset-0 opacity-0 cursor-pointer z-10" />
                     <div className="border-2 border-dashed border-slate-200 bg-slate-50 rounded-2xl p-6 text-center group-hover:border-yellow-400 transition-colors">
                       <Upload className="w-6 h-6 mx-auto mb-2 text-slate-300 group-hover:text-yellow-500 transition-colors" />
-                      <p className="text-xs text-slate-500 font-medium">{file ? file.name : "Factura, orden de taller o foto (PDF o imagen)"}</p>
+                      <p className="text-xs text-slate-500 font-medium">{file ? file.name : `Factura, orden de taller o foto (PDF o imagen, máximo ${MAX_COMPROBANTE_MB} MB)`}</p>
                     </div>
                   </div>
                 </div>
@@ -1003,10 +1037,17 @@ const MantenimientoScreen = () => {
               <div>
                 <label className="block text-xs font-bold mb-1 uppercase text-slate-400">Respaldo del trabajo</label>
                 <div className="relative group">
-                  <input type="file" onChange={(e) => setUploadFile(e.target.files[0])} accept="image/jpeg,image/png,application/pdf" required className="absolute inset-0 opacity-0 cursor-pointer z-10" />
+                  <input type="file" onChange={(e) => {
+                    const elegido = e.target.files[0] || null;
+                    if (elegido && elegido.size > MAX_COMPROBANTE_MB * 1024 * 1024) {
+                      showErrorToast(`El comprobante no puede superar ${MAX_COMPROBANTE_MB} MB.`);
+                      setUploadFile(null);
+                      e.target.value = '';
+                    } else setUploadFile(elegido);
+                  }} accept="image/jpeg,image/png,application/pdf" required className="absolute inset-0 opacity-0 cursor-pointer z-10" />
                   <div className="border-2 border-dashed border-slate-200 bg-slate-50 rounded-2xl p-6 text-center group-hover:border-green-500 transition-colors">
                     <Upload className="w-6 h-6 mx-auto mb-2 text-slate-300 group-hover:text-green-500" />
-                    <p className="text-xs text-slate-500 font-medium">{uploadFile ? uploadFile.name : "Factura, orden de taller o foto (PDF o imagen)"}</p>
+                    <p className="text-xs text-slate-500 font-medium">{uploadFile ? uploadFile.name : `Factura, orden de taller o foto (PDF o imagen, máximo ${MAX_COMPROBANTE_MB} MB)`}</p>
                   </div>
                 </div>
               </div>

@@ -21,6 +21,21 @@ it('envía el token y el cuerpo JSON en una petición autenticada', async () => 
   }));
 });
 
+it('envía FormData sin Content-Type manual para que el navegador agregue el boundary', async () => {
+  globalThis.fetch = vi.fn(async () => ({
+    ok: true, headers: new Headers({ 'content-type': 'application/json' }),
+    json: async () => ({ ok: true }),
+  }));
+  const datos = new FormData();
+  datos.append('fecha_traspaso', '2026-11-18');
+  datos.append('archivo_acta', new File(['acta'], 'acta.pdf', { type: 'application/pdf' }));
+
+  await apiClient.post('/vehiculos/1/traspasos', datos);
+  const opciones = fetch.mock.calls[0][1];
+  expect(opciones.body).toBe(datos);
+  expect(opciones.headers['Content-Type']).toBeUndefined();
+});
+
 it('elimina el token al recibir 401 y conserva el mensaje de la API', async () => {
   setAuthToken('token-caducado');
   globalThis.fetch = vi.fn(async () => ({

@@ -55,6 +55,13 @@ return [
     'url' => env('APP_URL', 'http://localhost'),
 
     /*
+    | A donde apunta el enlace del correo de recuperacion de contrasena. La
+    | pantalla donde se escribe la contrasena nueva vive en el frontend, que
+    | esta en otro dominio: este backend es solo API.
+    */
+    'frontend_reset_url' => env('FRONTEND_RESET_URL', env('FRONTEND_URL', 'http://localhost:5173') . '/restablecer'),
+
+    /*
     |--------------------------------------------------------------------------
     | Application Timezone
     |--------------------------------------------------------------------------
@@ -78,9 +85,9 @@ return [
     |
     */
 
-    'locale' => env('APP_LOCALE', 'en'),
+    'locale' => env('APP_LOCALE', 'es'),
 
-    'fallback_locale' => env('APP_FALLBACK_LOCALE', 'en'),
+    'fallback_locale' => env('APP_FALLBACK_LOCALE', 'es'),
 
     'faker_locale' => env('APP_FAKER_LOCALE', 'en_US'),
 

@@ -6,10 +6,11 @@ import { showErrorToast, showSuccessToast } from '../utils/feedback';
 import { confirmDialog } from '../utils/confirmDialog';
 import { limitText } from '../utils/inputFormatters';
 import { apiClient, ApiError } from '../lib/apiClient';
+import { useAuth } from '../features/auth/AuthContext';
 
 const ROLES = [
   { value: 'admin', label: 'Administrador' },
-  { value: 'operador', label: 'Operador' },
+  { value: 'operador', label: 'Secretario/a' },
 ];
 
 const ROLE_LABELS = Object.fromEntries(ROLES.map((r) => [r.value, r.label]));
@@ -22,12 +23,17 @@ const emptyForm = {
 };
 
 const UsuariosScreen = () => {
+  const { user, logout } = useAuth();
   const [usuarios, setUsuarios] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [editingRole, setEditingRole] = useState(null);
+  const [successorId, setSuccessorId] = useState('');
+  const [candidatos, setCandidatos] = useState([]);
+  const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [formData, setFormData] = useState(emptyForm);
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
@@ -36,7 +42,7 @@ const UsuariosScreen = () => {
     if (!(err instanceof ApiError)) return 'Error de conexion con el servidor.';
 
     if (err.data?.errors) {
-      const labels = { name: 'Nombre', email: 'Correo', password: 'Contrasena', role: 'Rol' };
+      const labels = { name: 'Nombre', email: 'Correo', password: 'Contraseña', role: 'Rol' };
       return Object.entries(err.data.errors)
         .map(([field, messages]) => `${labels[field] || field}: ${messages.join(' ')}`)
         .join(' ');
@@ -93,16 +99,33 @@ const UsuariosScreen = () => {
 
   const openCreateModal = () => {
     setEditingId(null);
+    setEditingRole(null);
+    setSuccessorId('');
+    setCandidatos([]);
+    setLoadingCandidates(false);
     setFormData(emptyForm);
     setFormError('');
     setIsModalOpen(true);
   };
 
-  const openEditModal = (usuario) => {
+  const openEditModal = async (usuario) => {
     setEditingId(usuario.id);
+    setEditingRole(usuario.role);
+    setSuccessorId('');
+    setCandidatos([]);
     setFormData({ name: usuario.name || '', email: usuario.email || '', password: '', role: usuario.role || 'operador' });
     setFormError('');
     setIsModalOpen(true);
+    if (usuario.role === 'admin') {
+      setLoadingCandidates(true);
+      try {
+        setCandidatos(await apiClient.get('/usuarios/candidatos-administrador'));
+      } catch (err) {
+        setFormError(getErrorMessage(err, 'No se pudieron cargar las cuentas para transferir la administración.'));
+      } finally {
+        setLoadingCandidates(false);
+      }
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -121,6 +144,17 @@ const UsuariosScreen = () => {
     if (isEditing && payload.password.trim() === '') delete payload.password;
 
     try {
+      if (isEditing && formData.role !== editingRole) {
+        const destinoId = editingRole === 'admin' ? successorId : editingId;
+        if (!destinoId) {
+          setFormError('Selecciona primero quién será el nuevo administrador.');
+          return;
+        }
+        if (!(await confirmDialog('¿Transferir la administración? Se cerrarán las sesiones de ambas cuentas.'))) return;
+        await apiClient.put(`/usuarios/${destinoId}/administrador`, {});
+        await logout();
+        return;
+      }
       const data = isEditing
         ? await apiClient.put(`/usuarios/${editingId}`, payload)
         : await apiClient.post('/usuarios', payload);
@@ -153,10 +187,22 @@ const UsuariosScreen = () => {
     }
   };
 
+  const handleTransfer = async (usuario) => {
+    if (!(await confirmDialog(`¿Transferir la administración a ${usuario.email}? Tu sesión se cerrará y esta cuenta pasará a Secretario/a.`))) return;
+    try {
+      await apiClient.put(`/usuarios/${usuario.id}/administrador`, {});
+      await logout();
+    } catch (err) {
+      showErrorToast(getErrorMessage(err, 'No se pudo transferir la administración.'));
+    }
+  };
+
   const usuariosFiltrados = usuarios.filter((usuario) => {
     const query = searchTerm.toLowerCase();
     return usuario.name.toLowerCase().includes(query) || usuario.email.toLowerCase().includes(query);
   });
+  const cambiaRol = editingId !== null && formData.role !== editingRole;
+  const faltaSucesor = cambiaRol && editingRole === 'admin' && !loadingCandidates && candidatos.length === 0;
 
   return (
     <div className="p-4 sm:p-6 lg:p-10">
@@ -227,9 +273,14 @@ const UsuariosScreen = () => {
                         <button onClick={() => openEditModal(usuario)} className="rounded-lg p-2 text-slate-400 hover:bg-blue-50 hover:text-blue-600" title="Editar">
                           <Edit className="h-4 w-4" />
                         </button>
-                        <button onClick={() => handleDelete(usuario)} className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600" title="Eliminar">
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        {usuario.role === 'operador' && usuario.is_active && usuario.id !== user?.id && (
+                          <button onClick={() => handleTransfer(usuario)} className="rounded-lg px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50" title="Transferir administración">Hacer admin</button>
+                        )}
+                        {usuario.id !== user?.id && (
+                          <button onClick={() => handleDelete(usuario)} className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600" title="Eliminar">
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -258,32 +309,59 @@ const UsuariosScreen = () => {
 
               <div>
                 <label className="mb-1 block text-xs font-bold uppercase text-slate-400">Nombre</label>
-                <input type="text" name="name" value={formData.name} onChange={handleInputChange} required maxLength="80" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 outline-none focus:ring-2 focus:ring-yellow-400" />
+                <input type="text" name="name" value={formData.name} onChange={handleInputChange} disabled={cambiaRol} required maxLength="80" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 outline-none focus:ring-2 focus:ring-yellow-400" />
               </div>
 
               <div>
                 <label className="mb-1 block text-xs font-bold uppercase text-slate-400">Correo</label>
-                <input type="email" name="email" value={formData.email} onChange={handleInputChange} required maxLength="100" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 outline-none focus:ring-2 focus:ring-yellow-400" />
+                <input type="email" name="email" value={formData.email} onChange={handleInputChange} disabled={cambiaRol} required maxLength="100" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 outline-none focus:ring-2 focus:ring-yellow-400" />
               </div>
 
               <div>
                 <label className="mb-1 block text-xs font-bold uppercase text-slate-400">Rol</label>
-                <select name="role" value={formData.role} onChange={handleInputChange} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 outline-none focus:ring-2 focus:ring-yellow-400">
-                  {ROLES.map((r) => (
-                    <option key={r.value} value={r.value}>{r.label}</option>
-                  ))}
-                </select>
-                <p className="mt-1 text-xs text-slate-400">El administrador tiene acceso total, incluida esta pantalla. El operador no puede gestionar usuarios ni configuración.</p>
+                {editingId === null ? (
+                  <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 font-medium text-slate-800">Secretario/a</p>
+                ) : (
+                  <select name="role" value={formData.role} onChange={handleInputChange} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 outline-none focus:ring-2 focus:ring-yellow-400">
+                    {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                  </select>
+                )}
+                <p className="mt-1 text-xs text-slate-500">{editingId === null
+                  ? 'La nueva cuenta tendrá acceso de Secretario/a. Solo puede existir un administrador.'
+                  : 'Solo puede existir un administrador. Cambiar ese rol requiere asignarlo a otra cuenta activa.'}</p>
               </div>
+
+              {cambiaRol && editingRole === 'admin' && (
+                <div>
+                  {loadingCandidates ? <p className="text-sm text-slate-500">Buscando cuentas de Secretario/a...</p> : faltaSucesor ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                      <p className="text-sm text-slate-800">Primero crea una cuenta de Secretario/a. Después podrás asignarle la administración y dejar esta cuenta como Secretario/a.</p>
+                      <button type="button" onClick={openCreateModal} className="mt-3 rounded-lg bg-slate-900 px-4 py-2 font-semibold text-yellow-400">Crear Secretario/a</button>
+                    </div>
+                  ) : (
+                    <>
+                      <label htmlFor="successor" className="mb-1 block text-xs font-bold uppercase text-slate-400">Quién será el nuevo administrador</label>
+                      <select id="successor" value={successorId} onChange={(e) => setSuccessorId(e.target.value)} required className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 outline-none focus:ring-2 focus:ring-yellow-400">
+                        <option value="">Selecciona un Secretario/a activo</option>
+                        {candidatos.map((candidato) => <option key={candidato.id} value={candidato.id}>{candidato.name} ({candidato.email})</option>)}
+                      </select>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {cambiaRol && <p className="text-xs text-slate-500">Para modificar nombre, correo o contraseña, guarda esos cambios antes de transferir el rol.</p>}
 
               <div>
                 <label className="mb-1 block text-xs font-bold uppercase text-slate-400">{editingId ? 'Nueva contrasena (opcional)' : 'Contrasena'}</label>
-                <input type="password" name="password" value={formData.password} onChange={handleInputChange} required={!editingId} minLength="8" maxLength="100" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 outline-none focus:ring-2 focus:ring-yellow-400" />
+                <input type="password" name="password" value={formData.password} onChange={handleInputChange} disabled={cambiaRol} required={!editingId} minLength="8" maxLength="100" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 outline-none focus:ring-2 focus:ring-yellow-400" />
               </div>
 
-              <button type="submit" disabled={isSubmitting} className="flex w-full items-center justify-center rounded-2xl bg-slate-900 py-4 font-bold text-yellow-400 shadow-lg transition-all hover:bg-slate-800">
-                {isSubmitting ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <Save className="mr-2 h-5 w-5" />} Guardar Usuario
-              </button>
+              {!faltaSucesor && (
+                <button type="submit" disabled={isSubmitting || (cambiaRol && editingRole === 'admin' && !successorId)} className="flex w-full items-center justify-center rounded-2xl bg-slate-900 py-4 font-bold text-yellow-400 shadow-lg transition-all hover:bg-slate-800 disabled:opacity-50">
+                  {isSubmitting ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <Save className="mr-2 h-5 w-5" />} {cambiaRol ? 'Confirmar cambio de rol' : editingId ? 'Guardar Usuario' : 'Crear Secretario/a'}
+                </button>
+              )}
             </form>
           </div>
         </div>

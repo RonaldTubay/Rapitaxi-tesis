@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Role;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
@@ -28,7 +30,7 @@ class UsuarioController extends Controller
         // Esta pantalla es solo para cuentas de personal interno (admin/operador).
         // Las cuentas de socios (rol "socio") se gestionan desde la pantalla de Socios.
         $query = User::role(self::ROLES_ASIGNABLES)
-            ->select('id', 'name', 'email', 'created_at')
+            ->select('id', 'name', 'email', 'is_active', 'created_at')
             ->with('roles:id,name');
 
         if ($request->filled('search')) {
@@ -55,7 +57,7 @@ class UsuarioController extends Controller
             'name' => ['required', 'string', new NombreDePersona],
             'email' => 'required|email|max:100|unique:users,email',
             'password' => ['required', 'string', 'max:100', Password::defaults()],
-            'role' => ['required', Rule::in(self::ROLES_ASIGNABLES)],
+            'role' => ['required', Rule::in(['operador'])],
         ]);
 
         $usuario = User::create([
@@ -69,6 +71,14 @@ class UsuarioController extends Controller
             'message' => 'Usuario creado exitosamente.',
             'usuario' => $this->conRol($usuario),
         ], 201);
+    }
+
+    public function candidatosAdministrador()
+    {
+        return response()->json(
+            User::role('operador')->where('is_active', true)
+                ->orderBy('name')->get(['id', 'name', 'email'])
+        );
     }
 
     public function update(Request $request, User $usuario)
@@ -89,9 +99,9 @@ class UsuarioController extends Controller
             'role' => ['required', Rule::in(self::ROLES_ASIGNABLES)],
         ]);
 
-        if ($usuario->hasRole('admin') && $validated['role'] !== 'admin' && User::role('admin')->count() <= 1) {
+        if (! $usuario->hasRole($validated['role'])) {
             return response()->json([
-                'message' => 'Debe existir al menos un usuario administrador.',
+                'message' => 'Para cambiar el administrador usa la transferencia de administración.',
             ], 422);
         }
 
@@ -133,16 +143,45 @@ class UsuarioController extends Controller
             ], 422);
         }
 
-        if ($usuario->hasRole('admin') && User::role('admin')->count() <= 1) {
-            return response()->json([
-                'message' => 'Debe existir al menos un usuario administrador.',
-            ], 422);
-        }
+        return DB::transaction(function () use ($usuario) {
+            Role::where('name', 'admin')->lockForUpdate()->firstOrFail();
+            if ($usuario->hasRole('admin') && User::role('admin')->count() <= 1) {
+                return response()->json([
+                    'message' => 'Transfiere la administración a otro usuario antes de eliminar esta cuenta.',
+                ], 422);
+            }
 
-        $usuario->tokens()->delete();
-        $usuario->delete();
+            $usuario->tokens()->delete();
+            $usuario->delete();
 
-        return response()->json(['message' => 'Usuario eliminado exitosamente.'], 200);
+            return response()->json(['message' => 'Usuario eliminado exitosamente.'], 200);
+        });
+    }
+
+    public function transferirAdministracion(Request $request, User $usuario)
+    {
+        $resultado = DB::transaction(function () use ($request, $usuario) {
+            // El bloqueo del rol serializa las transferencias en PostgreSQL.
+            Role::where('name', 'admin')->lockForUpdate()->firstOrFail();
+            $actual = User::role('admin')->first();
+            if (User::role('admin')->count() !== 1 || ! $actual?->is($request->user())) {
+                return response()->json(['message' => 'La cuenta administradora cambió. Vuelve a iniciar sesión.'], 409);
+            }
+
+            $destino = User::whereKey($usuario->id)->lockForUpdate()->first();
+            if (! $destino || ! $destino->is_active || ! $destino->hasRole('operador') || $destino->hasRole('admin')) {
+                return response()->json(['message' => 'Selecciona una cuenta activa de Secretario/a.'], 422);
+            }
+
+            $actual->syncRoles(['operador']);
+            $destino->syncRoles(['admin']);
+            $actual->tokens()->delete();
+            $destino->tokens()->delete();
+
+            return response()->json(['message' => 'Administración transferida. Inicia sesión con la nueva cuenta administradora.']);
+        });
+
+        return $resultado;
     }
 
     private function conRol(User $usuario): array
@@ -151,6 +190,7 @@ class UsuarioController extends Controller
             'id' => $usuario->id,
             'name' => $usuario->name,
             'email' => $usuario->email,
+            'is_active' => $usuario->is_active,
             'created_at' => $usuario->created_at,
             'role' => $usuario->roles->first()?->name,
         ];

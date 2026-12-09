@@ -4,6 +4,8 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 // Autenticación
 import { AuthProvider } from './features/auth/AuthContext';
 import AdminLoginScreen from './features/auth/AdminLoginScreen';
+import OlvideContrasenaScreen from './features/auth/OlvideContrasenaScreen';
+import RestablecerContrasenaScreen from './features/auth/RestablecerContrasenaScreen';
 import SessionIdleWatcher from './features/auth/SessionIdleWatcher';
 import ProtectedRoute from './routes/ProtectedRoute';
 
@@ -16,6 +18,7 @@ const SociosScreen = lazy(() => import('./screens/SociosScreen'));
 const AportacionesScreen = lazy(() => import('./screens/AportacionesScreen'));
 const ExpedientesScreen = lazy(() => import('./screens/ExpedientesScreen'));
 const VehiculosScreen = lazy(() => import('./screens/VehiculosScreen'));
+const CuposScreen = lazy(() => import('./screens/CuposScreen'));
 const RevisionesScreen = lazy(() => import('./screens/RevisionesScreen'));
 const MantenimientoScreen = lazy(() => import('./screens/MantenimientoScreen'));
 const ActasScreen = lazy(() => import('./screens/ActasScreen'));
@@ -54,6 +57,8 @@ function App() {
             {/* Ruta pública */}
             <Route path="/" element={<Navigate to="/admin/login" replace />} />
             <Route path="/admin/login" element={<AdminLoginScreen />} />
+            <Route path="/olvide-contrasena" element={<OlvideContrasenaScreen />} />
+            <Route path="/restablecer" element={<RestablecerContrasenaScreen />} />
 
             {/* Rutas protegidas que comparten la barra lateral (solo admin/operador) */}
             <Route element={<ProtectedRoute allowedRoles={['admin', 'operador']} />}>
@@ -63,6 +68,7 @@ function App() {
                 <Route path="/aportaciones" element={<AportacionesScreen />} />
                 <Route path="/expedientes" element={<ExpedientesScreen />} />
                 <Route path="/vehiculos" element={<VehiculosScreen />} />
+                <Route path="/cupos" element={<CuposScreen />} />
                 <Route path="/revisiones" element={<RevisionesScreen />} />
                 <Route path="/mantenimiento" element={<MantenimientoScreen />} />
                 <Route path="/actas" element={<ActasScreen />} />
@@ -71,6 +77,7 @@ function App() {
                 {/* Solo admin: gestion de personal interno y configuracion critica */}
                 <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
                   <Route path="/usuarios" element={<UsuariosScreen />} />
+                  <Route path="/administracion/empresa" element={<ConfiguracionScreen soloEmpresa />} />
                   <Route path="/configuracion" element={<ConfiguracionScreen />} />
                   <Route path="/auditoria" element={<AuditoriaScreen />} />
                 </Route>

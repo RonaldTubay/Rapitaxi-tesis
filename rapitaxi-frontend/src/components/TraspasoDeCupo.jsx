@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { hoyLocal } from '../utils/fechas';
-import { AlertTriangle, ArrowRightLeft, Loader2, Save, X } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, FileText, Loader2, Save, Upload, X } from 'lucide-react';
 import { apiClient, ApiError } from '../lib/apiClient';
 import { showSuccessToast } from '../utils/feedback';
 
@@ -29,6 +29,9 @@ const TraspasoDeCupo = ({ vehiculo, socios, onCerrar, onTraspasoHecho }) => {
   const [cargando, setCargando] = useState(true);
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState('');
+  const [crearSocio, setCrearSocio] = useState(true);
+  const [nuevoSocio, setNuevoSocio] = useState({ nombre: '', cedula: '', correo: '', telefono: '', direccion: '' });
+  const [archivoActa, setArchivoActa] = useState(null);
   // Subirlo vuelve a disparar el efecto de carga.
   const [recargas, setRecargas] = useState(0);
 
@@ -78,20 +81,46 @@ const TraspasoDeCupo = ({ vehiculo, socios, onCerrar, onTraspasoHecho }) => {
     setEnviando(true);
 
     try {
-      const respuesta = await apiClient.post(`/vehiculos/${vehiculo.id}/traspasos`, {
-        ...formulario,
-        numero_resolucion: formulario.numero_resolucion.trim() || null,
-        observaciones: formulario.observaciones.trim() || null,
-        expediente_id: formulario.sin_acta ? null : (formulario.expediente_id || null),
-      });
+      if (archivoActa && archivoActa.size > 5 * 1024 * 1024) {
+        setError('El acta no puede superar 5 MB.');
+        return;
+      }
+      const datos = new FormData();
+      datos.append('fecha_traspaso', formulario.fecha_traspaso);
+      datos.append('sin_acta', formulario.sin_acta ? '1' : '0');
+      if (formulario.numero_resolucion.trim()) datos.append('numero_resolucion', formulario.numero_resolucion.trim());
+      if (formulario.observaciones.trim()) datos.append('observaciones', formulario.observaciones.trim());
+      if (crearSocio) {
+        for (const [campo, valor] of Object.entries(nuevoSocio)) {
+          if (valor.trim()) datos.append(`socio_nuevo[${campo}]`, valor.trim());
+        }
+      } else {
+        datos.append('socio_nuevo_id', formulario.socio_nuevo_id);
+      }
+      if (!formulario.sin_acta) {
+        if (archivoActa) datos.append('archivo_acta', archivoActa);
+        else if (formulario.expediente_id) datos.append('expediente_id', formulario.expediente_id);
+      }
+      const respuesta = await apiClient.post(`/vehiculos/${vehiculo.id}/traspasos`, datos);
       showSuccessToast(respuesta.message || 'Traspaso registrado.');
       setFormulario((f) => ({ ...f, socio_nuevo_id: '', numero_resolucion: '', observaciones: '', expediente_id: '', sin_acta: false }));
+      setNuevoSocio({ nombre: '', cedula: '', correo: '', telefono: '', direccion: '' });
+      setArchivoActa(null);
       setRecargas((n) => n + 1);
       onTraspasoHecho?.();
     } catch (err) {
       setError(mensajeDeError(err, 'No se pudo registrar el traspaso.'));
     } finally {
       setEnviando(false);
+    }
+  };
+
+  const abrirActa = async (id) => {
+    try {
+      const respuesta = await apiClient.get(`/expedientes/${id}/download`);
+      window.open(respuesta.url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      setError(mensajeDeError(err, 'No se pudo abrir el acta.'));
     }
   };
 
@@ -112,7 +141,7 @@ const TraspasoDeCupo = ({ vehiculo, socios, onCerrar, onTraspasoHecho }) => {
               Traspaso de la unidad {vehiculo.numero_vehiculo}
             </h3>
             <p className="mt-0.5 text-sm text-slate-500">
-              Placa {vehiculo.placa} · Hoy pertenece a{' '}
+              {vehiculo.placa ? 'Placa' : 'RAMV'} {vehiculo.identificador ?? vehiculo.placa} · Hoy pertenece a{' '}
               <span className="font-semibold text-slate-700">{socioActual?.nombre ?? '—'}</span>
             </p>
           </div>
@@ -129,9 +158,31 @@ const TraspasoDeCupo = ({ vehiculo, socios, onCerrar, onTraspasoHecho }) => {
               <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">{error}</p>
             )}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Nuevo socio
+            <div className="mb-4 flex flex-wrap gap-4 text-sm font-semibold text-slate-700">
+              <label className="flex items-center gap-2"><input type="radio" name="destino" checked={crearSocio} onChange={() => setCrearSocio(true)} /> Registrar socio entrante</label>
+              <label className="flex items-center gap-2"><input type="radio" name="destino" checked={!crearSocio} onChange={() => setCrearSocio(false)} /> Elegir socio existente</label>
+            </div>
+            {crearSocio ? (
+              <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {[
+                  ['nombre', 'Nombre completo', 'text', true],
+                  ['cedula', 'Cédula', 'text', true],
+                  ['correo', 'Correo electrónico', 'email', true],
+                  ['telefono', 'Teléfono', 'tel', false],
+                  ['direccion', 'Dirección', 'text', false],
+                ].map(([campo, etiqueta, tipo, obligatorio]) => (
+                  <label key={campo} className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    {etiqueta}
+                    <input type={tipo} required={obligatorio} maxLength={campo === 'cedula' || campo === 'telefono' ? 10 : undefined}
+                      value={nuevoSocio[campo]}
+                      onChange={(e) => setNuevoSocio((actual) => ({ ...actual, [campo]: e.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal normal-case text-slate-800 outline-none focus:ring-2 focus:ring-yellow-400" />
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <label className="mb-4 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                Socio que recibe la unidad
                 <select
                   required
                   value={formulario.socio_nuevo_id}
@@ -144,7 +195,8 @@ const TraspasoDeCupo = ({ vehiculo, socios, onCerrar, onTraspasoHecho }) => {
                   ))}
                 </select>
               </label>
-
+            )}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
                 Fecha del acta
                 <input
@@ -169,36 +221,44 @@ const TraspasoDeCupo = ({ vehiculo, socios, onCerrar, onTraspasoHecho }) => {
                 />
               </label>
 
-              <label className="text-xs font-bold uppercase tracking-wider text-slate-500 sm:col-span-2">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 sm:col-span-2">
                 Acta de cambio de socio
                 {formulario.sin_acta ? (
                   <p className="mt-1 rounded-xl bg-amber-50 px-3 py-2 text-xs font-normal normal-case text-amber-700">
                     Quedará registrado como un traspaso sin respaldo documental. El panel lleva la cuenta.
                   </p>
                 ) : (
-                  <select
-                    value={formulario.expediente_id}
-                    onChange={(e) => setFormulario((f) => ({ ...f, expediente_id: e.target.value }))}
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal normal-case text-slate-800 outline-none focus:ring-2 focus:ring-yellow-400"
-                  >
-                    <option value="">-- Selecciona el documento --</option>
-                    {actasCandidatas.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.nombre_documento} ({a.tipo_etiqueta})
-                      </option>
-                    ))}
-                  </select>
+                  <>
+                    <label className="mt-2 flex cursor-pointer items-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-white px-4 py-3 text-sm font-semibold normal-case text-slate-700 hover:border-yellow-400">
+                      <Upload className="h-5 w-5 text-amber-600" />
+                      {archivoActa?.name || 'Haz clic para subir el acta'}
+                      <input type="file" accept=".pdf,.jpg,.jpeg,.png" className="sr-only"
+                        onChange={(e) => {
+                          setArchivoActa(e.target.files?.[0] || null);
+                          setFormulario((f) => ({ ...f, expediente_id: '' }));
+                        }} />
+                    </label>
+                    <p className="mt-1 text-[11px] font-normal normal-case text-slate-500">PDF, JPG o PNG · máximo 5 MB</p>
+                    {!archivoActa && !crearSocio && actasCandidatas.length > 0 && (
+                      <select value={formulario.expediente_id}
+                        onChange={(e) => setFormulario((f) => ({ ...f, expediente_id: e.target.value }))}
+                        className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal normal-case text-slate-800">
+                        <option value="">O selecciona un acta ya digitalizada</option>
+                        {actasCandidatas.map((a) => <option key={a.id} value={a.id}>{a.nombre_documento} ({a.tipo_etiqueta})</option>)}
+                      </select>
+                    )}
+                  </>
                 )}
                 <span className="mt-1 flex items-center gap-2 text-[11px] font-normal normal-case text-slate-500">
                   <input
                     type="checkbox"
                     checked={formulario.sin_acta}
-                    onChange={(e) => setFormulario((f) => ({ ...f, sin_acta: e.target.checked, expediente_id: '' }))}
+                    onChange={(e) => { setFormulario((f) => ({ ...f, sin_acta: e.target.checked, expediente_id: '' })); setArchivoActa(null); }}
                     className="h-3.5 w-3.5 rounded border-slate-300"
                   />
                   No está digitalizada
                 </span>
-              </label>
+              </div>
 
               <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
                 Observaciones
@@ -269,6 +329,12 @@ const TraspasoDeCupo = ({ vehiculo, socios, onCerrar, onTraspasoHecho }) => {
                       {t.numero_resolucion && <>Resolución {t.numero_resolucion}. </>}
                       {t.observaciones}
                     </p>
+                  )}
+                  {t.expediente?.id && (
+                    <button type="button" onClick={() => abrirActa(t.expediente.id)}
+                      className="mt-2 flex items-center gap-1 text-xs font-semibold text-amber-700 underline hover:text-amber-900">
+                      <FileText className="h-4 w-4" /> Ver acta de cambio de socio
+                    </button>
                   )}
                   {t.registrado_por?.name && (
                     <p className="mt-1 text-[11px] text-slate-400">Registrado por {t.registrado_por.name}</p>

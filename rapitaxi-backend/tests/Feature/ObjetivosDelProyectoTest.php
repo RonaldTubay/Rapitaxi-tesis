@@ -40,7 +40,7 @@ class ObjetivosDelProyectoTest extends TestCase
         [$socio] = $this->crearSocioConCuenta();
         $vehiculo = $this->crearVehiculo($socio);
         $base = [
-            'vehiculo_id' => $vehiculo->id, 'fecha_mantenimiento' => $this->enDias(0),
+            'vehiculo_id' => $vehiculo->id, 'fecha_mantenimiento' => $this->enDias(1),
             'tipo_mantenimiento' => 'Frenos', 'estado' => 'Programado',
         ];
 

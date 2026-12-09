@@ -27,6 +27,7 @@ class Traspaso extends Model
 
     protected $fillable = [
         'vehiculo_id',
+        'cupo_id',
         'socio_anterior_id',
         'socio_nuevo_id',
         'fecha_traspaso',
@@ -45,6 +46,11 @@ class Traspaso extends Model
     public function vehiculo()
     {
         return $this->belongsTo(Vehiculo::class);
+    }
+
+    public function cupo()
+    {
+        return $this->belongsTo(Cupo::class);
     }
 
     public function socioAnterior()

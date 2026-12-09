@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Notificacion;
+use App\Models\Cupo;
 use App\Models\Traspaso;
 use App\Models\Vehiculo;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Support\Facades\DB;
 use App\Http\Concerns\ListadoDeTabla;
 use App\Support\Calendario;
 
@@ -19,6 +21,56 @@ class VehiculoController extends Controller
     private const TIPOS_VEHICULO = ['Sedán', 'Hatchback', 'SUV', 'Station Wagon', 'Furgoneta', 'Pickup', 'Van'];
 
     private const COMBUSTIBLES = ['Gasolina', 'Diesel', 'GLP', 'Eléctrico', 'Híbrido'];
+
+    /**
+     * Lo que imprime la matricula, traducido a la lista del sistema.
+     *
+     * El transito ecuatoriano abrevia la tecnologia del motor, y una de esas
+     * abreviaturas es una trampa: **GAS significa gasolina**, no gas. Quien
+     * transcribe ve "GAS" y lo natural es elegir GLP, que es justo lo
+     * contrario. Aceptar la abreviatura tal como viene en el papel evita que la
+     * decision dependa de que alguien lo recuerde.
+     *
+     * Las claves van sin tildes y en mayusculas: la comparacion normaliza
+     * antes de buscar, porque el papel escribe tanto ELECTRICO como ELÉCTRICO.
+     */
+    private const ABREVIATURAS = [
+        'GAS' => 'Gasolina',
+        'GASOLINA' => 'Gasolina',
+        'DIE' => 'Diesel',
+        'DIESEL' => 'Diesel',
+        'MET' => 'GLP',
+        'GAS MET' => 'GLP',
+        'GLP' => 'GLP',
+        'GNV' => 'GLP',
+        'ELE' => 'Eléctrico',
+        'ELECTRICO' => 'Eléctrico',
+        'HIB' => 'Híbrido',
+        'HIBRIDO' => 'Híbrido',
+    ];
+
+    /**
+     * Devuelve el valor de la lista que corresponde a lo escrito, o el texto
+     * original si no se reconoce (para que la validacion lo rechace y diga
+     * cuales son los valores admitidos).
+     */
+    private function combustibleNormalizado(?string $valor): ?string
+    {
+        $texto = trim((string) $valor);
+
+        if ($texto === '') {
+            return null;
+        }
+
+        $clave = mb_strtoupper(strtr($texto, [
+            'Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U',
+            'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u',
+        ]));
+
+        $clave = preg_replace('/\s+/', ' ', $clave);
+
+        return self::ABREVIATURAS[$clave] ?? $texto;
+    }
 
     /**
      * Lo que trae la matricula y la resolucion de habilitacion en papel.
@@ -84,6 +136,7 @@ class VehiculoController extends Controller
             $query->where(function ($q) use ($busqueda) {
                 $q->whereRaw('LOWER(numero_vehiculo) LIKE ?', [$busqueda])
                     ->orWhereRaw('LOWER(placa) LIKE ?', [$busqueda])
+                    ->orWhereRaw('LOWER(ramv) LIKE ?', [$busqueda])
                     ->orWhereRaw('LOWER(marca) LIKE ?', [$busqueda]);
             });
         }
@@ -92,7 +145,7 @@ class VehiculoController extends Controller
         if ($request->boolean('select')) {
             $lista = $query->with('socio:id,nombre')
                 ->orderBy('numero_vehiculo')
-                ->get(['id', 'numero_vehiculo', 'placa', 'socio_id']);
+                ->get(['id', 'numero_vehiculo', 'placa', 'ramv', 'socio_id']);
 
             // Sin la columna de caducidad seleccionada, el accesor diria
             // "Sin registrar" aunque la unidad si tenga fecha.
@@ -116,8 +169,20 @@ class VehiculoController extends Controller
     public function store(Request $request)
     {
         $request->merge([
-            'placa' => strtoupper($request->placa ?? ''),
+            'placa' => strtoupper(trim((string) $request->placa)) ?: null,
+            'ramv' => strtoupper(trim((string) $request->ramv)) ?: null,
+            'combustible' => $this->combustibleNormalizado($request->combustible),
         ]);
+        $cupo = $request->filled('cupo_id') ? Cupo::find($request->cupo_id) : null;
+        // Un formulario anterior puede enviar el numero sin cupo_id. Si ese
+        // cupo ya pertenece al socio y no tiene auto, vincularlo en vez de
+        // intentar crear otro con el mismo numero.
+        if (! $cupo && ! $request->filled('cupo_id')
+            && $request->filled('socio_id') && $request->filled('numero_vehiculo')) {
+            $cupo = Cupo::where('numero', $request->numero_vehiculo)
+                ->where('socio_id', $request->socio_id)
+                ->whereDoesntHave('vehiculo')->first();
+        }
         // Dentro de tus métodos store y update:
         $request->validate([
             // Un historico no puede ser dueño de una unidad: existe solo para
@@ -126,9 +191,15 @@ class VehiculoController extends Controller
             // El filtro va como callback y no como ->where('historico', false):
             // esa forma compila el false a la cadena vacia ('exists:socios,id,
             // historico,""') y en PostgreSQL no coincide con un booleano.
-            'socio_id'         => ['required', Rule::exists('socios', 'id')->whereNull('deleted_at')->where(fn ($q) => $q->where('historico', false))],
-            'numero_vehiculo'  => ['required', 'regex:/^[0-9]{3}-[0-9]{2}$/', Rule::unique('vehiculos', 'numero_vehiculo')->whereNull('deleted_at')],
-            'placa'            => ['required', 'regex:/^[A-Z]{3}-[0-9]{4}$/', Rule::unique('vehiculos', 'placa')->whereNull('deleted_at')],
+            'cupo_id'          => ['nullable', Rule::exists('cupos', 'id'), Rule::unique('vehiculos', 'cupo_id')->whereNull('deleted_at')],
+            'socio_id'         => [$cupo ? 'nullable' : 'required', Rule::exists('socios', 'id')->whereNull('deleted_at')->where(fn ($q) => $q->where('historico', false))],
+            'numero_vehiculo'  => [$cupo ? 'nullable' : 'required', 'regex:/^[0-9]{3}-[0-9]{2}$/', Rule::unique('vehiculos', 'numero_vehiculo')->whereNull('deleted_at'), Rule::when(! $cupo, [Rule::unique('cupos', 'numero')])],
+            'placa'            => ['nullable', 'required_without:ramv', 'regex:/^[A-Z]{3}-[0-9]{4}$/', Rule::unique('vehiculos', 'placa')->whereNull('deleted_at')],
+            // Una unidad recien comprada todavia no tiene placa: la resolucion
+            // de habilitacion la identifica por su RAMV. El formato se deja
+            // ancho a proposito (letras, numeros y guion) porque de este dato
+            // solo se tiene una muestra del archivo real.
+            'ramv'             => ['nullable', 'required_without:placa', 'regex:/^[A-Z0-9-]{6,20}$/', Rule::unique('vehiculos', 'ramv')->whereNull('deleted_at')],
             'marca'            => 'required|string|max:50',
             'tipo_vehiculo'    => ['required', Rule::in(self::TIPOS_VEHICULO)],
             'combustible'      => ['required', Rule::in(self::COMBUSTIBLES)],
@@ -145,41 +216,49 @@ class VehiculoController extends Controller
         // Lista explicita en vez de $request->all(): asi nada que venga en el
         // cuerpo de la peticion llega al modelo sin estar previsto aqui.
         $datos = $request->only([
-            'socio_id', 'numero_vehiculo', 'placa', 'marca', 'tipo_vehiculo',
+            'socio_id', 'numero_vehiculo', 'placa', 'ramv', 'marca', 'tipo_vehiculo',
             'combustible', 'anio_fabricacion',
             ...self::CAMPOS_DE_PAPELES,
         ]);
-        $datos['placa'] = strtoupper($datos['placa']);
         // Amarillo por defecto, que es el color de un taxi, pero ya no fijo:
         // el que manda es el de la matricula.
         $datos['color'] = ($datos['color'] ?? null) ?: 'Amarillo';
 
-        $vehiculo = Vehiculo::create($datos);
+        $vehiculo = DB::transaction(function () use ($request, $datos, $cupo) {
+            $nuevoCupo = ! $cupo;
+            if ($nuevoCupo) {
+                $cupo = Cupo::create([
+                    'numero' => $datos['numero_vehiculo'],
+                    'socio_id' => $datos['socio_id'],
+                    'fecha_asignacion' => $request->input('fecha_ingreso'),
+                ]);
+            }
+            $datos['cupo_id'] = $cupo->id;
+            $datos['numero_vehiculo'] = $cupo->numero;
+            $datos['socio_id'] = $cupo->socio_id;
+            $vehiculo = Vehiculo::create($datos);
 
-        // Primer eslabon del historial: sin esto, la cadena de una unidad
-        // empezaria en su primer traspaso y no se sabria quien la tuvo al
-        // principio.
-        //
-        // Va marcado como historico a proposito. No es un traspaso que el
-        // sistema presencio, sino el punto de partida que alguien declaro al
-        // digitalizar la unidad; si la carpeta resulta tener cesiones previas,
-        // esta suposicion tiene que poder ceder el sitio a la cadena real.
-        Traspaso::create([
-            'vehiculo_id' => $vehiculo->id,
-            'socio_anterior_id' => null,
-            'socio_nuevo_id' => $vehiculo->socio_id,
-            'fecha_traspaso' => $request->input('fecha_ingreso') ?: Calendario::hoyString(),
-            'es_historico' => true,
-            'observaciones' => 'Asignación inicial al registrar la unidad.',
-            'registrado_por' => $request->user()?->id,
-        ]);
+            if ($nuevoCupo) {
+                Traspaso::create([
+                    'cupo_id' => $cupo->id,
+                    'vehiculo_id' => $vehiculo->id,
+                    'socio_anterior_id' => null,
+                    'socio_nuevo_id' => $cupo->socio_id,
+                    'fecha_traspaso' => $request->input('fecha_ingreso') ?: Calendario::hoyString(),
+                    'es_historico' => true,
+                    'observaciones' => 'Asignación inicial al registrar la unidad.',
+                    'registrado_por' => $request->user()?->id,
+                ]);
+            }
+            return $vehiculo;
+        });
 
         $vehiculo->load('socio');
 
         Notificacion::create([
             'tipo' => 'info',
             'titulo' => 'Vehiculo registrado',
-            'mensaje' => "Se registró el vehículo unidad {$vehiculo->numero_vehiculo} con placa {$vehiculo->placa}.",
+            'mensaje' => "Se registró el vehículo unidad {$vehiculo->numero_vehiculo} ({$vehiculo->identificador}).",
             'leida' => false
         ]);
 
@@ -205,7 +284,9 @@ class VehiculoController extends Controller
     public function update(Request $request, $id)
     {
         $request->merge([
-            'placa' => strtoupper($request->placa ?? ''),
+            'placa' => strtoupper(trim((string) $request->placa)) ?: null,
+            'ramv' => strtoupper(trim((string) $request->ramv)) ?: null,
+            'combustible' => $this->combustibleNormalizado($request->combustible),
         ]);
         $vehiculo = Vehiculo::find($id);
 
@@ -219,8 +300,11 @@ class VehiculoController extends Controller
         // aceptara, se podria cambiar el dueño sin dejar rastro y el historial
         // de la unidad diria una cosa mientras la unidad dice otra.
         $request->validate([
-            'numero_vehiculo'  => ['required', 'regex:/^[0-9]{3}-[0-9]{2}$/', Rule::unique('vehiculos', 'numero_vehiculo')->whereNull('deleted_at')->ignore($id)],
-            'placa'            => ['required', 'regex:/^[A-Z]{3}-[0-9]{4}$/', Rule::unique('vehiculos', 'placa')->whereNull('deleted_at')->ignore($id)],
+            'numero_vehiculo'  => ['required', 'regex:/^[0-9]{3}-[0-9]{2}$/', Rule::unique('vehiculos', 'numero_vehiculo')->whereNull('deleted_at')->ignore($id), ...($vehiculo->cupo_id ? [Rule::in([$vehiculo->cupo->numero])] : [])],
+            'placa'            => ['nullable', 'required_without:ramv', 'regex:/^[A-Z]{3}-[0-9]{4}$/', Rule::unique('vehiculos', 'placa')->whereNull('deleted_at')->ignore($id)],
+            // Al matricularse, la unidad recibe su placa y conserva el RAMV con
+            // el que figura en la resolucion de habilitacion ya emitida.
+            'ramv'             => ['nullable', 'required_without:placa', 'regex:/^[A-Z0-9-]{6,20}$/', Rule::unique('vehiculos', 'ramv')->whereNull('deleted_at')->ignore($id)],
             'marca'            => 'required|string|max:50',
             'tipo_vehiculo'    => ['required', Rule::in(self::TIPOS_VEHICULO)],
             'combustible'      => ['required', Rule::in(self::COMBUSTIBLES)],
@@ -230,11 +314,10 @@ class VehiculoController extends Controller
         // Lista explicita en vez de $request->all(): asi un socio_id que venga
         // en el cuerpo de la peticion no llega al modelo ni por descuido.
         $datos = $request->only([
-            'numero_vehiculo', 'placa', 'marca', 'tipo_vehiculo',
+            'numero_vehiculo', 'placa', 'ramv', 'marca', 'tipo_vehiculo',
             'combustible', 'anio_fabricacion',
             ...self::CAMPOS_DE_PAPELES,
         ]);
-        $datos['placa'] = strtoupper($datos['placa']);
         // Si un cliente antiguo no envia color al editar, conservar el que ya
         // figura en la matricula en vez de reemplazarlo silenciosamente.
         if (array_key_exists('color', $datos)) {

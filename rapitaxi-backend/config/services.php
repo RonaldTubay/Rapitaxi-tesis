@@ -14,6 +14,16 @@ return [
     |
     */
 
+    'mailgun' => [
+        'domain' => env('MAILGUN_DOMAIN'),
+        'secret' => env('MAILGUN_SECRET'),
+        // Region de la cuenta. La de la compania es la de EEUU; una cuenta
+        // europea usaria api.eu.mailgun.net y con el valor equivocado todo
+        // envio responde 401.
+        'endpoint' => env('MAILGUN_ENDPOINT', 'api.mailgun.net'),
+        'scheme' => 'https',
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

@@ -53,6 +53,13 @@ return [
             'transport' => 'ses',
         ],
 
+        // Mailgun por API HTTP, no por SMTP: Render bloquea puertos de correo
+        // saliente en el plan gratuito, y la API va por HTTPS como cualquier
+        // otra peticion.
+        'mailgun' => [
+            'transport' => 'mailgun',
+        ],
+
         'postmark' => [
             'transport' => 'postmark',
             // 'message_stream_id' => env('POSTMARK_MESSAGE_STREAM_ID'),

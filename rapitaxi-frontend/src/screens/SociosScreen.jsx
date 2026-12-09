@@ -1,4 +1,5 @@
 import { useCallback, useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { Plus, Search, Edit, Trash2, Loader2, AlertCircle, X, Save, KeyRound, UserCheck, UserX, UserSearch, RotateCcw, Archive } from 'lucide-react';
 import { API_URL } from '../apiConfig';
 import { showErrorToast, showSuccessToast } from '../utils/feedback';
@@ -437,6 +438,7 @@ const SociosScreen = () => {
               <tr className="bg-slate-50 border-b border-slate-100 text-slate-500 text-xs uppercase tracking-wider font-semibold">
                 <ColumnaOrdenable campo="nombre" orden={orden} onOrdenar={handleOrdenar}>Nombre Accionista</ColumnaOrdenable>
                 <ColumnaOrdenable campo="cedula" orden={orden} onOrdenar={handleOrdenar}>Cédula</ColumnaOrdenable>
+                <th className="p-4">Cupos</th>
                 <th className="p-4">Contacto</th>
                 <ColumnaOrdenable campo="estado" orden={orden} onOrdenar={handleOrdenar}>Estado Pago</ColumnaOrdenable>
                 <th className="p-4">Cuenta de Acceso</th>
@@ -447,11 +449,11 @@ const SociosScreen = () => {
             <tbody className="divide-y divide-slate-100 text-slate-700 text-sm">
               {isLoading ? (
                 <tr>
-                  <td colSpan="7" className="p-8 text-center text-slate-500"><Loader2 className="w-8 h-8 animate-spin mx-auto mb-2 text-yellow-500" />Buscando...</td>
+                  <td colSpan="8" className="p-8 text-center text-slate-500"><Loader2 className="w-8 h-8 animate-spin mx-auto mb-2 text-yellow-500" />Buscando...</td>
                 </tr>
               ) : socios.length === 0 ? (
                 <tr>
-                  <td colSpan="7" className="p-8 text-center text-slate-500">No se encontraron registros.</td>
+                  <td colSpan="8" className="p-8 text-center text-slate-500">No se encontraron registros.</td>
                 </tr>
               ) : (
                 socios.map((socio) => (
@@ -461,6 +463,7 @@ const SociosScreen = () => {
                   >
                     <td className="p-4 font-bold text-slate-900">{socio.nombre}</td>
                     <td className="p-4 font-medium">{socio.cedula || '---'}</td>
+                    <td className="p-4">{socio.cupos?.length ? socio.cupos.map((cupo) => <Link key={cupo.id} to="/cupos" className="mr-1 inline-block rounded-lg bg-yellow-50 px-2 py-1 font-semibold text-slate-800" title={cupo.numero}>{cupo.numero}</Link>) : <span className="text-slate-400">Sin cupo</span>}</td>
                     <td className="p-4 font-medium">{socio.telefono || '---'}</td>
                     <td className="p-4">
                       <span className={`px-3 py-1 text-xs font-bold rounded-full ${

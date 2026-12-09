@@ -1,12 +1,12 @@
 import { useState, useEffect } from 'react';
 import { hoyLocal } from '../../utils/fechas';
-import { Loader2, CarFront, AlertTriangle, CheckCircle2, Clock, Upload, X, AlertCircle, FileQuestion, Wrench, Calendar } from 'lucide-react';
+import { Loader2, CarFront, AlertTriangle, CheckCircle2, Clock, Upload, X, AlertCircle, FileQuestion, Wrench } from 'lucide-react';
 import { API_URL } from '../../apiConfig';
 import { apiClient } from '../../lib/apiClient';
 import { showSuccessToast } from '../../utils/feedback';
 import { limitText, onlyDigits } from '../../utils/inputFormatters';
 
-const MAX_RESPALDO_MB = 5;
+const MAX_RESPALDO_MB = 2;
 
 // Mismos nombres que devuelve el backend (App\Services\PlanMantenimiento).
 const ESTILO_ESTADO = {
@@ -54,6 +54,7 @@ const textoPlazo = (item) => {
 
 const MisUnidadesScreen = () => {
   const [unidades, setUnidades] = useState([]);
+  const [cuposSinVehiculo, setCuposSinVehiculo] = useState([]);
   const [tipos, setTipos] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -61,12 +62,18 @@ const MisUnidadesScreen = () => {
   const [unidadActiva, setUnidadActiva] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
-  const [formData, setFormData] = useState({ tipo_mantenimiento: '', fecha_mantenimiento: '', kilometraje_actual: '', naturaleza: 'Preventivo', observaciones: '' });
+  const [formData, setFormData] = useState({ tipo_mantenimiento: '', tipo_personalizado: '', fecha_mantenimiento: '', kilometraje_actual: '', naturaleza: 'Preventivo', observaciones: '' });
   const [archivo, setArchivo] = useState(null);
+  const [trabajoActivo, setTrabajoActivo] = useState(null);
+  const [actualizandoTrabajo, setActualizandoTrabajo] = useState(false);
+  const [errorTrabajo, setErrorTrabajo] = useState('');
+  const [datosCierre, setDatosCierre] = useState({ kilometraje_actual: '', proximo_mantenimiento_km: '' });
+  const [reciboCierre, setReciboCierre] = useState(null);
 
   const cargarUnidades = () => apiClient.get('/mis-unidades')
     .then((data) => {
       setUnidades(data.unidades || []);
+      setCuposSinVehiculo(data.cupos_sin_vehiculo || []);
       setTipos(data.tipos_mantenimiento || []);
       setError('');
     })
@@ -79,7 +86,8 @@ const MisUnidadesScreen = () => {
   const abrirModal = (unidad, tipoSugerido = '') => {
     setUnidadActiva(unidad);
     setFormData({
-      tipo_mantenimiento: tipoSugerido || tipos[0] || '',
+      tipo_mantenimiento: tipoSugerido || tipos[0] || 'Otro',
+      tipo_personalizado: '',
       fecha_mantenimiento: hoyLocal(),
       kilometraje_actual: '',
       naturaleza: 'Preventivo',
@@ -92,6 +100,7 @@ const MisUnidadesScreen = () => {
   const handleInputChange = (e) => {
     const { name, value } = e.target;
     const formatters = {
+      tipo_personalizado: (input) => limitText(input, 80),
       kilometraje_actual: (input) => onlyDigits(input, 7),
       observaciones: (input) => limitText(input, 800),
     };
@@ -112,13 +121,20 @@ const MisUnidadesScreen = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (formData.tipo_mantenimiento === 'Otro' && !formData.tipo_personalizado.trim()) {
+      setFormError('Especifica el trabajo realizado.');
+      return;
+    }
     if (!archivo) { setFormError('Debes adjuntar el respaldo del trabajo (factura, orden de taller o foto).'); return; }
 
     setIsSubmitting(true);
     setFormError('');
 
     const data = new FormData();
-    Object.entries(formData).forEach(([clave, valor]) => data.append(clave, valor));
+    Object.entries(formData).forEach(([clave, valor]) => {
+      if (clave === 'tipo_personalizado' || clave === 'fecha_mantenimiento') return;
+      data.append(clave, clave === 'tipo_mantenimiento' && valor === 'Otro' ? formData.tipo_personalizado.trim() : valor);
+    });
     data.append('comprobante', archivo);
 
     try {
@@ -145,6 +161,50 @@ const MisUnidadesScreen = () => {
     }
   };
 
+  const actualizarTrabajo = async (unidad, trabajo, estado, datos = null) => {
+    setActualizandoTrabajo(true);
+    setErrorTrabajo('');
+    try {
+      const token = localStorage.getItem('auth_token');
+      const cuerpo = datos || JSON.stringify({ estado });
+      const response = await fetch(`${API_URL}/mis-unidades/${unidad.id}/mantenimientos/${trabajo.id}`, {
+        method: datos ? 'POST' : 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          ...(!datos ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: cuerpo,
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        setErrorTrabajo(result.errors ? Object.values(result.errors)[0][0] : result.message || 'No se pudo actualizar el trabajo.');
+        return;
+      }
+      setTrabajoActivo(null);
+      showSuccessToast(result.message);
+      await cargarUnidades();
+    } catch {
+      setErrorTrabajo('Error de conexión.');
+    } finally {
+      setActualizandoTrabajo(false);
+    }
+  };
+
+  const finalizarTrabajo = (e) => {
+    e.preventDefault();
+    if (!reciboCierre) {
+      setErrorTrabajo('Adjunta el comprobante o recibo del mantenimiento.');
+      return;
+    }
+    const datos = new FormData();
+    datos.append('_method', 'PUT');
+    datos.append('estado', 'Completado');
+    Object.entries(datosCierre).forEach(([clave, valor]) => datos.append(clave, valor));
+    datos.append('comprobante', reciboCierre);
+    actualizarTrabajo(trabajoActivo.unidad, trabajoActivo.trabajo, 'Completado', datos);
+  };
+
   if (isLoading) {
     return <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-yellow-500" /></div>;
   }
@@ -168,10 +228,22 @@ const MisUnidadesScreen = () => {
         </p>
       </div>
 
+      {errorTrabajo && !trabajoActivo && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{errorTrabajo}</p>}
+
+      {cuposSinVehiculo.length > 0 && (
+        <section className="mb-6 rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
+          <h3 className="font-bold text-slate-800">Mis cupos sin vehículo</h3>
+          <p className="mt-1 text-sm text-slate-500">Estos cupos están a tu nombre. El mantenimiento se habilitará cuando se registre un vehículo.</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {cuposSinVehiculo.map((cupo) => <span key={cupo.id} className="rounded-lg bg-yellow-100 px-3 py-2 text-sm font-bold text-slate-800">Cupo {cupo.numero}</span>)}
+          </div>
+        </section>
+      )}
+
       {unidades.length === 0 ? (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-100 text-center py-16">
           <CarFront className="w-12 h-12 mx-auto mb-3 text-slate-200" />
-          <p className="text-slate-400 text-sm">No tienes unidades registradas a tu nombre.</p>
+          <p className="text-slate-400 text-sm">No tienes vehículos registrados a tu nombre.</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
@@ -192,7 +264,7 @@ const MisUnidadesScreen = () => {
                       <p className="font-extrabold text-slate-800">Unidad {unidad.numero_vehiculo}</p>
                       <div className="flex items-center gap-2 mt-1">
                         <span className="inline-block px-2 py-0.5 rounded border-2 border-slate-800 bg-yellow-300 text-slate-900 text-[11px] font-extrabold tracking-wider font-mono">
-                          {unidad.placa}
+                          {unidad.identificador ?? unidad.placa}
                         </span>
                         <span className="text-xs text-slate-400 truncate">{unidad.marca} · {unidad.tipo_vehiculo}</span>
                       </div>
@@ -269,6 +341,47 @@ const MisUnidadesScreen = () => {
                   })}
                 </div>
 
+                {unidad.trabajos_taller?.length > 0 && (
+                  <div className="border-t border-slate-100 px-5 py-4">
+                    <h3 className="mb-1 text-sm font-bold text-slate-800">Trabajos de mantenimiento</h3>
+                    <p className="mb-3 text-xs text-slate-500">El administrador y el socio pueden actualizar los trabajos de esta unidad.</p>
+                    <ul className="space-y-2">
+                      {unidad.trabajos_taller.map((trabajo) => (
+                        <li key={trabajo.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2.5">
+                          <div>
+                            <p className="text-sm font-semibold text-slate-800">{trabajo.tipo_mantenimiento}</p>
+                            <p className="text-xs text-slate-500">{formatearFecha(trabajo.fecha_mantenimiento)} · {trabajo.naturaleza}</p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                          <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+                            trabajo.estado === 'Completado' ? 'bg-green-100 text-green-700' :
+                              trabajo.estado === 'En Proceso' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'
+                          }`}>{trabajo.estado}</span>
+                          {trabajo.revision_estado === 'Pendiente' && <span className="text-xs font-semibold text-amber-700">En revisión</span>}
+                          {trabajo.revision_estado === 'Rechazado' && <span className="text-xs font-semibold text-red-700">Comprobante rechazado</span>}
+                          {trabajo.estado === 'Programado' && (
+                            <button type="button" disabled={actualizandoTrabajo} onClick={() => actualizarTrabajo(unidad, trabajo, 'En Proceso')} className="rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-700 disabled:opacity-50">Iniciar trabajo</button>
+                          )}
+                          {(trabajo.estado !== 'Completado' || trabajo.revision_estado === 'Rechazado') && (
+                            <button type="button" onClick={() => {
+                              setTrabajoActivo({ unidad, trabajo });
+                              setDatosCierre({
+                                kilometraje_actual: Number(trabajo.kilometraje_actual) > 0 ? String(trabajo.kilometraje_actual) : '',
+                                proximo_mantenimiento_km: trabajo.proximo_mantenimiento_km ? String(trabajo.proximo_mantenimiento_km) : '',
+                              });
+                              setReciboCierre(null);
+                              setErrorTrabajo('');
+                            }} className="rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-bold text-yellow-400">
+                              {trabajo.revision_estado === 'Rechazado' ? 'Corregir comprobante' : 'Finalizar'}
+                            </button>
+                          )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 {unidad.rechazados?.length > 0 && (
                   <div className="px-5 py-3 bg-red-50 border-t border-red-100">
                     {unidad.rechazados.map((rechazado) => (
@@ -300,7 +413,7 @@ const MisUnidadesScreen = () => {
               <div className="min-w-0">
                 <h3 className="text-xl font-bold text-slate-900">Registrar mantenimiento</h3>
                 <p className="text-slate-500 mt-1 text-sm">
-                  Unidad {unidadActiva.numero_vehiculo} · {unidadActiva.placa}
+                  Unidad {unidadActiva.numero_vehiculo} · {unidadActiva.identificador ?? unidadActiva.placa}
                 </p>
               </div>
               <button onClick={() => setUnidadActiva(null)} className="text-slate-400 hover:text-slate-600 p-1"><X className="w-6 h-6" /></button>
@@ -317,21 +430,22 @@ const MisUnidadesScreen = () => {
                 <label className="block text-sm font-semibold text-slate-800 mb-1">Trabajo realizado</label>
                 <select name="tipo_mantenimiento" value={formData.tipo_mantenimiento} onChange={handleInputChange} required className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-yellow-400 text-slate-700">
                   {tipos.map((tipo) => <option key={tipo} value={tipo}>{tipo}</option>)}
+                  <option value="Otro">Otro (especificar)</option>
                 </select>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-semibold text-slate-800 mb-1">Fecha</label>
-                  <div className="relative">
-                    <Calendar className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                {formData.tipo_mantenimiento === 'Otro' && (
+                  <div className="mt-3">
+                    <label htmlFor="tipo-personalizado-socio" className="block text-sm font-semibold text-slate-800 mb-1">Nombre del trabajo</label>
                     <input
-                      type="date" name="fecha_mantenimiento" value={formData.fecha_mantenimiento} onChange={handleInputChange}
-                      required max={hoyLocal()}
-                      className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-yellow-400 text-slate-700"
+                      id="tipo-personalizado-socio" type="text" name="tipo_personalizado"
+                      value={formData.tipo_personalizado} onChange={handleInputChange}
+                      required maxLength="80" placeholder="Ej. Reparación del radiador"
+                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-yellow-400 text-slate-700"
                     />
                   </div>
-                </div>
+                )}
+              </div>
+
+              <div>
                 <div>
                   <label className="block text-sm font-semibold text-slate-800 mb-1">Kilometraje</label>
                   <input
@@ -381,6 +495,58 @@ const MisUnidadesScreen = () => {
               >
                 {isSubmitting ? <><Loader2 className="w-5 h-5 mr-2 animate-spin" /> Enviando...</> : <><Upload className="w-5 h-5 mr-2" /> Enviar registro</>}
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+      {trabajoActivo && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-sm sm:items-center">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-xl font-bold text-slate-900">Finalizar mantenimiento</h3>
+                <p className="text-sm text-slate-500">Unidad {trabajoActivo.unidad.numero_vehiculo} · {trabajoActivo.trabajo.tipo_mantenimiento}</p>
+              </div>
+              <button type="button" onClick={() => setTrabajoActivo(null)} aria-label="Cerrar" className="text-slate-500"><X className="h-5 w-5" /></button>
+            </div>
+            <p className="mb-4 text-sm text-slate-600">La fecha de finalización será la de hoy. Revisa el kilometraje y adjunta el comprobante o recibo; el administrador lo revisará.</p>
+            {trabajoActivo.trabajo.motivo_rechazo && <p className="mb-3 rounded-lg bg-red-50 p-2 text-sm text-red-700">Motivo del rechazo: {trabajoActivo.trabajo.motivo_rechazo}</p>}
+            {errorTrabajo && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-2 text-sm text-red-700">{errorTrabajo}</p>}
+            <form onSubmit={finalizarTrabajo} className="space-y-4">
+              <div>
+                <label htmlFor="cierre-km" className="mb-1 block text-sm font-semibold text-slate-800">Kilometraje actual</label>
+                <input id="cierre-km" type="text" inputMode="numeric" required maxLength="7" value={datosCierre.kilometraje_actual} onChange={(e) => setDatosCierre((actual) => ({ ...actual, kilometraje_actual: onlyDigits(e.target.value, 7) }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700" />
+              </div>
+              {['Cambio de Aceite', 'Frenos', 'Llantas'].includes(trabajoActivo.trabajo.tipo_mantenimiento) && (
+                <div>
+                  <label htmlFor="cierre-proximo-km" className="mb-1 block text-sm font-semibold text-slate-800">Próximo mantenimiento (km)</label>
+                  <input id="cierre-proximo-km" type="text" inputMode="numeric" required maxLength="7" value={datosCierre.proximo_mantenimiento_km} onChange={(e) => setDatosCierre((actual) => ({ ...actual, proximo_mantenimiento_km: onlyDigits(e.target.value, 7) }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700" />
+                </div>
+              )}
+              <div>
+                <p className="mb-1 text-sm font-semibold text-slate-800">Trabajo registrado</p>
+                <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">{trabajoActivo.trabajo.observaciones || trabajoActivo.trabajo.tipo_mantenimiento}</p>
+              </div>
+              <div>
+                <label htmlFor="cierre-comprobante" className="mb-1 block text-sm font-semibold text-slate-800">Comprobante o recibo (PDF, JPG o PNG)</label>
+                <div className="relative rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 transition-colors hover:border-yellow-400 hover:bg-yellow-50 focus-within:ring-2 focus-within:ring-yellow-400">
+                  <input id="cierre-comprobante" type="file" accept="image/jpeg,image/png,application/pdf" onChange={(e) => {
+                    const elegido = e.target.files[0] || null;
+                    setReciboCierre(elegido && elegido.size <= MAX_RESPALDO_MB * 1024 * 1024 ? elegido : null);
+                    if (elegido && elegido.size > MAX_RESPALDO_MB * 1024 * 1024) {
+                      setErrorTrabajo(`El archivo no puede superar ${MAX_RESPALDO_MB} MB.`);
+                      e.target.value = '';
+                    }
+                    else setErrorTrabajo('');
+                  }} className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0" />
+                  <div aria-hidden="true" className="flex flex-col items-center gap-1 px-4 py-5 text-center">
+                    <Upload className="h-7 w-7 text-yellow-600" />
+                    <span className="break-all text-sm font-bold text-slate-800">{reciboCierre ? reciboCierre.name : 'Haz clic para subir el comprobante'}</span>
+                    <span className="text-xs text-slate-500">PDF, JPG o PNG · máximo {MAX_RESPALDO_MB} MB</span>
+                  </div>
+                </div>
+              </div>
+              <button type="submit" disabled={actualizandoTrabajo} className="w-full rounded-xl bg-[#FFCC00] py-3 font-bold text-slate-900 disabled:opacity-50">{actualizandoTrabajo ? 'Enviando...' : 'Enviar comprobante y finalizar'}</button>
             </form>
           </div>
         </div>

@@ -51,7 +51,8 @@ class SocioController extends Controller
                   ->orWhereHas('vehiculos', function ($vehiculosQuery) use ($search) {
                       $vehiculosQuery->whereRaw('LOWER(numero_vehiculo) LIKE ?', [$search])
                           ->orWhereRaw('LOWER(placa) LIKE ?', [$search]);
-                  });
+                  })
+                  ->orWhereHas('cupos', fn ($cupos) => $cupos->whereRaw('LOWER(numero) LIKE ?', [$search]));
             });
         }
 
@@ -65,7 +66,7 @@ class SocioController extends Controller
         // que costaba consultas de mas para llenar un <select>.
         if ($request->boolean('select')) {
             $lista = $query->reorder('nombre')
-                ->with(['user:id,is_active', 'vehiculos:id,socio_id,numero_vehiculo,placa'])
+                ->with(['user:id,is_active', 'vehiculos:id,socio_id,numero_vehiculo,placa,ramv'])
                 ->get(['id', 'nombre', 'cedula', 'user_id']);
 
             // Solo cuenta_activa: los otros calculados (estado de pago, numero de
@@ -80,6 +81,7 @@ class SocioController extends Controller
 
         $socios = $query->with([
             'vehiculos',
+            'cupos',
             'user',
             'aportaciones' => fn ($q) => $q
                 ->where('mes_pagado', now()->month)

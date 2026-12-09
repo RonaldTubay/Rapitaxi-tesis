@@ -3,7 +3,7 @@ import { hoyLocal } from '../utils/fechas';
 import { 
   Users, FolderOpen, Search, FileText,
   Upload, Trash2, Loader2, AlertCircle, X, ExternalLink,
-  CheckCircle2, Clock, CalendarX2, ArrowRightLeft
+  CheckCircle2, Clock, CalendarX2, ArrowRightLeft, Pencil
 } from 'lucide-react';
 import { API_URL } from '../apiConfig';
 import { apiClient } from '../lib/apiClient';
@@ -13,6 +13,60 @@ import { limitText } from '../utils/inputFormatters';
 
 // Los papeles de la unidad cuya vigencia vive tambien en la ficha del vehiculo.
 const SINCRONIZABLES = ['matricula', 'habilitacion'];
+const FECHAS_DE_UNIDAD = {
+  matricula: ['fecha_matricula', 'fecha_caducidad_matricula'],
+  habilitacion: ['fecha_resolucion_habilitacion', 'fecha_caducidad_habilitacion'],
+};
+const ETIQUETAS_ESPECIALES = [{ valor: 'deshabilitacion', etiqueta: 'Resolución de deshabilitación' }];
+
+// El catalogo de tipos de documento no cambia mientras la aplicacion este
+// desplegada: son constantes del backend. Se guarda en la pestana para no
+// volver a pedirlo cada vez que se entra a Expedientes; con el servidor de
+// desarrollo monohilo, esa peticion retrasa ademas a las que si traen datos.
+const CACHE_CATALOGO = 'rapitaxi_catalogo_expedientes';
+
+const leerCatalogoCacheado = () => {
+  try {
+    const crudo = sessionStorage.getItem(CACHE_CATALOGO);
+    const tipos = crudo ? JSON.parse(crudo) : null;
+    return Array.isArray(tipos) && tipos.length > 0 ? tipos : null;
+  } catch {
+    return null;
+  }
+};
+
+const guardarCatalogo = (tipos) => {
+  try {
+    sessionStorage.setItem(CACHE_CATALOGO, JSON.stringify(tipos));
+  } catch {
+    // sessionStorage puede fallar en modo privado; no es critico.
+  }
+};
+
+const resumenesPorSocio = ({ socios = [], unidades = [] }) => {
+  const unidadesPorSocio = unidades.reduce((grupos, unidad) => {
+    const suyas = grupos.get(unidad.socio_id) ?? [];
+    suyas.push(unidad);
+    grupos.set(unidad.socio_id, suyas);
+    return grupos;
+  }, new Map());
+
+  return Object.fromEntries(socios.map((socio) => {
+    const suyas = unidadesPorSocio.get(socio.socio_id) ?? [];
+    const conUnidad = (campo) => suyas.flatMap((unidad) =>
+      (unidad[campo] ?? []).map((documento) => ({ ...documento, unidad: unidad.numero_vehiculo })));
+
+    return [socio.socio_id, {
+      ...socio,
+      obligatorios_presentes: socio.obligatorios_presentes + suyas.reduce((total, unidad) => total + unidad.obligatorios_presentes, 0),
+      obligatorios_totales: socio.obligatorios_totales + suyas.reduce((total, unidad) => total + unidad.obligatorios_totales, 0),
+      faltantes: [...socio.faltantes, ...conUnidad('faltantes')],
+      vencidos: [...socio.vencidos, ...conUnidad('vencidos')],
+      por_vencer: [...socio.por_vencer, ...conUnidad('por_vencer')],
+      completo: socio.completo && suyas.every((unidad) => unidad.completo),
+    }];
+  }));
+};
 
 const ExpedientesScreen = () => {
   // Estados para Socios (Izquierda)
@@ -27,15 +81,16 @@ const ExpedientesScreen = () => {
   
   // Estado para el Modal de Subida
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingDocument, setEditingDocument] = useState(null);
   const [fileData, setFileData] = useState({
-    nombre: '', archivo: null, tipo_expediente: '', numero_documento: '',
+    nombre: '', archivo: null, tipo_expediente: '', etiquetas: [], numero_documento: '',
     fecha_emision: '', fecha_vencimiento: '', vehiculo_id: '', actualizar_unidad: true,
   });
   const [uploadError, setUploadError] = useState('');
 
   // Catalogo de tipos de documento y estado de completitud por socio: lo que
   // convierte el archivo digital en un expediente que se puede controlar.
-  const [catalogo, setCatalogo] = useState([]);
+  const [catalogo, setCatalogo] = useState(() => leerCatalogoCacheado() ?? []);
   const [resumenPorSocio, setResumenPorSocio] = useState({});
 
   // Los cupos que este socio recibio o entrego. La API ya lo servia desde que
@@ -44,15 +99,73 @@ const ExpedientesScreen = () => {
   const [traspasosDelSocio, setTraspasosDelSocio] = useState([]);
 
   const tipoSeleccionado = catalogo.find((t) => t.valor === fileData.tipo_expediente);
+  const opcionesEtiquetas = [...catalogo.filter((tipo) => tipo.valor !== 'otro'), ...ETIQUETAS_ESPECIALES]
+    .filter((tipo) => tipo.valor !== fileData.tipo_expediente);
   // La matricula y la habilitacion describen el auto: se adjuntan a la unidad
   // para que se queden con ella cuando el cupo cambie de dueño.
   const esDeUnidad = tipoSeleccionado?.ambito === 'vehiculo';
   const unidadesDelSocio = selectedSocio?.vehiculos ?? [];
+  // Con una sola unidad no hace falta pedirle al usuario que la seleccione.
+  const vehiculoIdParaSubir = unidadesDelSocio.length === 0
+    ? ''
+    : unidadesDelSocio.length === 1
+      ? String(unidadesDelSocio[0].id)
+      : fileData.vehiculo_id;
   // El id llega como texto desde el formulario y como numero desde la API:
   // comparar sin convertir mostraba "unidad otra unidad" al recien subirlo.
   const nombreDeUnidad = (id) =>
     unidadesDelSocio.find((u) => Number(u.id) === Number(id))?.numero_vehiculo ?? 'otra unidad';
   const resumenActual = selectedSocio ? resumenPorSocio[selectedSocio.id] : null;
+
+  useEffect(() => {
+    const campos = FECHAS_DE_UNIDAD[fileData.tipo_expediente];
+    if (!isModalOpen || editingDocument || !campos || !vehiculoIdParaSubir) return undefined;
+
+    let vigente = true;
+    const token = localStorage.getItem('auth_token');
+    fetch(`${API_URL}/vehiculos/${vehiculoIdParaSubir}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    })
+      .then((respuesta) => {
+        if (!respuesta.ok) throw new Error('No se pudieron consultar las fechas de la unidad.');
+        return respuesta.json();
+      })
+      .then((vehiculo) => {
+        if (!vigente) return;
+        setFileData((anterior) => ({
+          ...anterior,
+          fecha_emision: anterior.fecha_emision || vehiculo[campos[0]] || '',
+          fecha_vencimiento: anterior.fecha_vencimiento || vehiculo[campos[1]] || '',
+        }));
+      })
+      .catch(() => {});
+
+    return () => { vigente = false; };
+  }, [isModalOpen, editingDocument, fileData.tipo_expediente, vehiculoIdParaSubir]);
+
+  const openCreateModal = () => {
+    setEditingDocument(null);
+    setFileData({ nombre: '', archivo: null, tipo_expediente: '', etiquetas: [], numero_documento: '', fecha_emision: '', fecha_vencimiento: '', vehiculo_id: '', actualizar_unidad: true });
+    setUploadError('');
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (doc) => {
+    setEditingDocument(doc);
+    setFileData({
+      nombre: doc.nombre_documento,
+      archivo: null,
+      tipo_expediente: doc.tipo_expediente,
+      etiquetas: doc.etiquetas ?? [],
+      numero_documento: doc.numero_documento ?? '',
+      fecha_emision: doc.fecha_emision ?? '',
+      fecha_vencimiento: doc.fecha_vencimiento ?? '',
+      vehiculo_id: doc.vehiculo_id ? String(doc.vehiculo_id) : '',
+      actualizar_unidad: false,
+    });
+    setUploadError('');
+    setIsModalOpen(true);
+  };
 
   const ESTILO_VIGENCIA = {
     'Vigente': { chip: 'bg-green-100 text-green-700', icono: CheckCircle2 },
@@ -67,19 +180,27 @@ const ExpedientesScreen = () => {
     })
       .then((r) => (r.ok ? r.json() : { socios: [] }))
       .then((data) => {
-        setResumenPorSocio(Object.fromEntries((data.socios ?? []).map((s) => [s.socio_id, s])));
+        setResumenPorSocio(resumenesPorSocio(data));
       })
       .catch(() => setResumenPorSocio({}));
   };
 
   useEffect(() => {
-    const token = localStorage.getItem('auth_token');
-    fetch(`${API_URL}/expedientes/catalogo`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    })
-      .then((r) => (r.ok ? r.json() : { tipos: [] }))
-      .then((data) => setCatalogo(data.tipos ?? []))
-      .catch(() => setCatalogo([]));
+    // El estado ya arranco con lo cacheado, si lo habia: solo hace falta
+    // pedirlo cuando no estaba.
+    if (!leerCatalogoCacheado()) {
+      const token = localStorage.getItem('auth_token');
+      fetch(`${API_URL}/expedientes/catalogo`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      })
+        .then((r) => (r.ok ? r.json() : { tipos: [] }))
+        .then((data) => {
+          const tipos = data.tipos ?? [];
+          setCatalogo(tipos);
+          if (tipos.length > 0) guardarCatalogo(tipos);
+        })
+        .catch(() => setCatalogo([]));
+    }
 
     cargarResumen();
   }, []);
@@ -146,32 +267,32 @@ const ExpedientesScreen = () => {
   // ==========================================
   const handleUpload = async (e) => {
     e.preventDefault();
-    if (!fileData.archivo) return setUploadError('Debe seleccionar un archivo.');
-    
-    setIsUploading(true);
+    if (!editingDocument && !fileData.archivo) return setUploadError('Debe seleccionar un archivo.');
     setUploadError('');
 
-    // FormData es OBLIGATORIO para enviar archivos físicos
     if (!fileData.tipo_expediente) return setUploadError('Debe indicar qué documento es.');
     if (tipoSeleccionado?.vence && !fileData.fecha_vencimiento) {
       return setUploadError('Este documento caduca: indica su fecha de vencimiento.');
     }
-    if (esDeUnidad && !fileData.vehiculo_id) {
+    if (!editingDocument && esDeUnidad && !vehiculoIdParaSubir) {
       return setUploadError('Este documento es del vehículo: indica de qué unidad.');
     }
 
+    setIsUploading(true);
     const formData = new FormData();
-    if (esDeUnidad) {
-      formData.append('vehiculo_id', fileData.vehiculo_id);
+    if (editingDocument) {
+      formData.append('_method', 'PATCH');
     } else {
-      formData.append('socio_id', selectedSocio.id);
+      if (esDeUnidad) formData.append('vehiculo_id', vehiculoIdParaSubir);
+      else formData.append('socio_id', selectedSocio.id);
+      formData.append('tipo_expediente', fileData.tipo_expediente);
     }
     formData.append('nombre_documento', fileData.nombre);
-    formData.append('tipo_expediente', fileData.tipo_expediente);
-    formData.append('archivo', fileData.archivo);
-    if (fileData.numero_documento) formData.append('numero_documento', fileData.numero_documento);
-    if (fileData.fecha_emision) formData.append('fecha_emision', fileData.fecha_emision);
-    if (fileData.fecha_vencimiento) formData.append('fecha_vencimiento', fileData.fecha_vencimiento);
+    formData.append('etiquetas', JSON.stringify(fileData.etiquetas));
+    if (fileData.archivo) formData.append('archivo', fileData.archivo);
+    formData.append('numero_documento', fileData.numero_documento);
+    formData.append('fecha_emision', fileData.fecha_emision);
+    formData.append('fecha_vencimiento', fileData.fecha_vencimiento);
     // Para la matricula y la habilitacion, la fecha que se acaba de escribir
     // puede ir directa a la ficha de la unidad: es la que mueve el estado de
     // vigencia y los avisos, y antes habia que teclearla alli otra vez.
@@ -181,7 +302,7 @@ const ExpedientesScreen = () => {
 
     try {
       const token = localStorage.getItem('auth_token');
-      const response = await fetch(`${API_URL}/expedientes`, {
+      const response = await fetch(editingDocument ? `${API_URL}/expedientes/${editingDocument.id}` : `${API_URL}/expedientes`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}` }, // NO poner Content-Type, el navegador lo hará solo
         body: formData
@@ -189,15 +310,18 @@ const ExpedientesScreen = () => {
 
       if (response.ok) {
         const data = await response.json();
-        setExpedientes([data.expediente, ...expedientes]);
+        setExpedientes((actuales) => editingDocument
+          ? actuales.map((doc) => doc.id === editingDocument.id ? data.expediente : doc)
+          : [data.expediente, ...actuales]);
         setIsModalOpen(false);
-        setFileData({ nombre: '', archivo: null, tipo_expediente: '', numero_documento: '', fecha_emision: '', fecha_vencimiento: '', vehiculo_id: '', actualizar_unidad: true });
+        setEditingDocument(null);
+        setFileData({ nombre: '', archivo: null, tipo_expediente: '', etiquetas: [], numero_documento: '', fecha_emision: '', fecha_vencimiento: '', vehiculo_id: '', actualizar_unidad: true });
         cargarResumen();
-        showSuccessToast('Documento subido exitosamente.');
+        showSuccessToast(editingDocument ? 'Documento actualizado exitosamente.' : 'Documento subido exitosamente.');
       } else {
         const error = await response.json().catch(() => null);
         const primerError = error?.errors ? Object.values(error.errors)[0][0] : null;
-        setUploadError(primerError || error?.message || 'Error al subir el archivo. Intente con un formato válido.');
+        setUploadError(primerError || error?.message || 'No se pudo guardar el documento.');
       }
     } catch {
       setUploadError('Error de conexión.');
@@ -213,7 +337,8 @@ const ExpedientesScreen = () => {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (response.ok) {
-        setExpedientes(expedientes.filter(e => e.id !== id));
+        setExpedientes((actuales) => actuales.filter((documento) => documento.id !== id));
+        cargarResumen();
         showSuccessToast('Documento eliminado exitosamente.');
       }
     } catch { showErrorToast('Error al eliminar.'); }
@@ -246,10 +371,10 @@ const ExpedientesScreen = () => {
   );
 
   return (
-    <div className="flex h-full min-h-[calc(100vh-4rem)] flex-col bg-slate-50 overflow-hidden md:h-full md:min-h-0 md:flex-row">
+    <div className="flex h-[calc(100vh-4rem)] min-h-0 flex-col overflow-hidden bg-slate-50 md:h-[calc(100vh-5rem)] md:flex-row">
       
       {/* PANEL IZQUIERDO: LISTA DE SOCIOS */}
-      <aside className="h-80 w-full bg-white border-b border-slate-200 flex flex-col md:h-auto md:w-80 md:border-b-0 md:border-r">
+      <aside className="flex h-80 w-full flex-shrink-0 flex-col border-b border-slate-200 bg-white md:h-auto md:w-80 md:border-b-0 md:border-r">
         <div className="p-4 sm:p-6 border-b border-slate-100">
           <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center">
             <Users className="w-5 h-5 mr-2 text-yellow-500" /> Socios
@@ -263,7 +388,7 @@ const ExpedientesScreen = () => {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto">
           {sociosFiltrados.map(socio => (
             <button 
               key={socio.id}
@@ -276,14 +401,16 @@ const ExpedientesScreen = () => {
               </div>
               <div className="overflow-hidden flex-1">
                 <p className="font-semibold text-slate-800 text-sm truncate">{socio.nombre}</p>
-                <p className="text-xs text-slate-400">{socio.vehiculos?.[0]?.placa ?? ''}</p>
+                <p className="text-xs text-slate-400">{socio.vehiculos?.[0]?.identificador ?? ''}</p>
               </div>
               {/* De un vistazo: a quien le falta documentacion obligatoria */}
               {resumenPorSocio[socio.id] && (
                 <span
                   title={resumenPorSocio[socio.id].completo
                     ? 'Expediente completo'
-                    : `Faltan ${resumenPorSocio[socio.id].faltantes.length} documentos obligatorios`}
+                      : resumenPorSocio[socio.id].faltantes.length > 0
+                        ? `Faltan ${resumenPorSocio[socio.id].faltantes.length} documentos obligatorios`
+                        : 'Hay documentos vencidos'}
                   className={`ml-2 flex-shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
                     resumenPorSocio[socio.id].completo
                       ? 'bg-green-100 text-green-700'
@@ -302,16 +429,16 @@ const ExpedientesScreen = () => {
       <main className="min-h-0 flex-1 flex flex-col overflow-hidden">
         {selectedSocio ? (
           <>
-            <header className="p-4 sm:p-6 bg-white border-b border-slate-200 flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center shadow-sm">
+            <header className="flex shrink-0 flex-col gap-4 border-b border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-6">
               <div>
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-800 flex items-center">
                   <FolderOpen className="w-6 h-6 mr-3 text-yellow-500" />
                   Expediente de {selectedSocio.nombre}
                 </h2>
-                <p className="text-sm text-slate-500">Unidad: {selectedSocio.vehiculos?.[0]?.numero_vehiculo ?? ''} | Placa: {selectedSocio.vehiculos?.[0]?.placa ?? ''}</p>
+                <p className="text-sm text-slate-500">Unidad: {selectedSocio.vehiculos?.[0]?.numero_vehiculo ?? ''} | {selectedSocio.vehiculos?.[0]?.identificador ?? ''}</p>
               </div>
               <button 
-                onClick={() => setIsModalOpen(true)}
+                onClick={openCreateModal}
                 className="w-full sm:w-auto bg-slate-900 text-yellow-400 px-5 py-2.5 rounded-xl font-bold flex items-center justify-center hover:bg-slate-800 transition-all shadow-md"
               >
                 <Upload className="w-5 h-5 mr-2" /> Subir Documento
@@ -322,7 +449,7 @@ const ExpedientesScreen = () => {
                 cuando alguien reclama una accion: no basta con saber que unidad
                 tiene hoy, hay que poder decir cual entrego y a quien. */}
             {traspasosDelSocio.length > 0 && (
-              <div className="border-b border-slate-200 bg-white px-4 py-4 sm:px-6 lg:px-8">
+              <div className="max-h-40 shrink-0 overflow-y-auto border-b border-slate-200 bg-white px-4 py-4 sm:px-6 lg:px-8">
                 <p className="mb-3 flex items-center text-sm font-bold text-slate-700">
                   <ArrowRightLeft className="mr-2 h-4 w-4 text-yellow-500" />
                   Cupos que recibió o entregó
@@ -355,17 +482,17 @@ const ExpedientesScreen = () => {
             {/* Que le falta a este expediente: la pregunta que antes habia que
                 responder hojeando la carpeta fisica. */}
             {resumenActual && !resumenActual.completo && (
-              <div className="border-b border-red-100 bg-red-50 px-4 py-3 sm:px-6 lg:px-8">
+              <div className="shrink-0 border-b border-red-100 bg-red-50 px-4 py-3 sm:px-6 lg:px-8">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                   <AlertCircle className="h-4 w-4 flex-shrink-0 text-red-500" />
                   {resumenActual.faltantes.length > 0 && (
                     <span className="font-semibold text-red-800">
-                      Faltan: {resumenActual.faltantes.map((f) => f.etiqueta).join(', ')}.
+                      Faltan: {resumenActual.faltantes.map((f) => `${f.etiqueta}${f.unidad ? ` (unidad ${f.unidad})` : ''}`).join(', ')}.
                     </span>
                   )}
                   {resumenActual.vencidos.length > 0 && (
                     <span className="font-semibold text-red-800">
-                      Vencidos: {resumenActual.vencidos.map((v) => v.etiqueta).join(', ')}.
+                      Vencidos: {resumenActual.vencidos.map((v) => `${v.etiqueta}${v.unidad ? ` (unidad ${v.unidad})` : ''}`).join(', ')}.
                     </span>
                   )}
                 </div>
@@ -373,17 +500,17 @@ const ExpedientesScreen = () => {
             )}
 
             {resumenActual?.completo && resumenActual.por_vencer.length > 0 && (
-              <div className="border-b border-amber-100 bg-amber-50 px-4 py-3 sm:px-6 lg:px-8">
+              <div className="shrink-0 border-b border-amber-100 bg-amber-50 px-4 py-3 sm:px-6 lg:px-8">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <Clock className="h-4 w-4 flex-shrink-0 text-amber-500" />
                   <span className="font-semibold text-amber-800">
-                    Por vencer: {resumenActual.por_vencer.map((d) => `${d.etiqueta} (${d.dias_para_vencer} días)`).join(', ')}.
+                    Por vencer: {resumenActual.por_vencer.map((d) => `${d.etiqueta}${d.unidad ? ` (unidad ${d.unidad})` : ''} (${d.dias_para_vencer} días)`).join(', ')}.
                   </span>
                 </div>
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
               {isLoading ? (
                 <div className="flex flex-col items-center justify-center h-full text-slate-400">
                   <Loader2 className="w-10 h-10 animate-spin mb-4 text-yellow-500" />
@@ -398,7 +525,7 @@ const ExpedientesScreen = () => {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 sm:gap-6">
                   {expedientes.map(doc => (
-                    <div key={doc.id} className="group bg-white p-4 rounded-2xl border border-slate-200 hover:shadow-xl transition-all relative">
+                    <div key={doc.id} title={doc.nombre_documento} className="group bg-white p-4 rounded-2xl border border-slate-200 hover:shadow-xl transition-all relative">
                       <div className="aspect-square bg-slate-50 rounded-xl mb-4 flex items-center justify-center overflow-hidden">
                         {['jpg', 'jpeg', 'png'].includes(doc.tipo_documento.toLowerCase()) ? (
                           <img src={doc.url_archivo} alt="doc" className="w-full h-full object-cover" />
@@ -415,6 +542,13 @@ const ExpedientesScreen = () => {
                           </span>
                         )}
                       </p>
+                      {doc.etiquetas_legibles?.length > 0 && (
+                        <div className="mb-2 flex flex-wrap gap-1" aria-label="También contiene">
+                          {doc.etiquetas_legibles.map((etiqueta) => (
+                            <span key={etiqueta} className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">{etiqueta}</span>
+                          ))}
+                        </div>
+                      )}
 
                       {/* Vigencia: lo que permite saber que documentos caducaron */}
                       {doc.estado_vigencia !== 'Sin vencimiento' && (() => {
@@ -435,11 +569,14 @@ const ExpedientesScreen = () => {
                       <p className="text-[10px] text-slate-400 uppercase font-bold">{doc.tipo_documento} • {new Date(doc.created_at).toLocaleDateString()}</p>
                       
                       {/* Acciones flotantes */}
-                      <div className="absolute top-2 right-2 flex space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button onClick={() => downloadDocument(doc)} className="p-1.5 bg-white shadow-md rounded-lg text-blue-600 hover:bg-blue-50" title="Descargar documento">
+                      <div className="absolute top-2 right-2 flex space-x-1">
+                        <button onClick={() => downloadDocument(doc)} className="p-1.5 bg-white shadow-md rounded-lg text-blue-600 hover:bg-blue-50" title="Abrir documento" aria-label={`Abrir ${doc.nombre_documento}`}>
                           <ExternalLink className="w-4 h-4" />
                         </button>
-                        <button onClick={() => deleteDocument(doc.id)} className="p-1.5 bg-white shadow-md rounded-lg text-red-600 hover:bg-red-50">
+                        <button onClick={() => openEditModal(doc)} className="p-1.5 bg-white shadow-md rounded-lg text-slate-700 hover:bg-slate-100" title="Editar documento" aria-label={`Editar ${doc.nombre_documento}`}>
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button onClick={() => deleteDocument(doc.id)} className="p-1.5 bg-white shadow-md rounded-lg text-red-600 hover:bg-red-50" title="Eliminar documento" aria-label={`Eliminar ${doc.nombre_documento}`}>
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
@@ -462,13 +599,13 @@ const ExpedientesScreen = () => {
 
       {/* MODAL DE SUBIDA */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:items-center bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200">
-            <div className="p-4 sm:p-6 border-b flex justify-between items-center">
-              <h3 className="text-xl font-bold">Subir Documento</h3>
-              <button onClick={() => setIsModalOpen(false)}><X className="w-6 h-6 text-slate-400" /></button>
+        <div className="fixed inset-0 z-50 flex items-start justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+          <div className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b p-4 sm:p-6">
+              <h3 className="text-xl font-bold">{editingDocument ? 'Editar documento' : 'Subir documento'}</h3>
+              <button type="button" aria-label="Cerrar" onClick={() => setIsModalOpen(false)}><X className="w-6 h-6 text-slate-400" /></button>
             </div>
-            <form onSubmit={handleUpload} className="p-4 sm:p-6 space-y-4">
+            <form onSubmit={handleUpload} className="min-h-0 space-y-4 overflow-y-auto p-4 sm:p-6">
               {uploadError && <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs flex items-center"><AlertCircle className="w-4 h-4 mr-2" /> {uploadError}</div>}
               
               <div>
@@ -484,9 +621,9 @@ const ExpedientesScreen = () => {
               <div>
                 <label className="block text-sm font-bold mb-2">¿Qué documento es?</label>
                 <select
-                  required value={fileData.tipo_expediente}
-                  onChange={(e) => setFileData({ ...fileData, tipo_expediente: e.target.value, fecha_vencimiento: '', vehiculo_id: '', actualizar_unidad: true })}
-                  className="w-full px-4 py-3 bg-slate-100 rounded-xl border-none focus:ring-2 focus:ring-yellow-400"
+                  required disabled={Boolean(editingDocument)} value={fileData.tipo_expediente}
+                  onChange={(e) => setFileData({ ...fileData, tipo_expediente: e.target.value, etiquetas: fileData.etiquetas.filter((valor) => valor !== e.target.value), fecha_emision: '', fecha_vencimiento: '', vehiculo_id: '', actualizar_unidad: true })}
+                  className="w-full px-4 py-3 bg-slate-100 rounded-xl border-none focus:ring-2 focus:ring-yellow-400 disabled:opacity-70"
                 >
                   <option value="" disabled>-- Selecciona el tipo --</option>
                   {catalogo.map((t) => (
@@ -495,28 +632,56 @@ const ExpedientesScreen = () => {
                     </option>
                   ))}
                 </select>
+                {editingDocument && <p className="mt-1 text-xs text-slate-500">El tipo y el titular del documento se conservan al editarlo.</p>}
               </div>
 
-              {/* La matricula y la habilitacion son del auto: hay que decir de cual. */}
+              {fileData.tipo_expediente && (
+                <fieldset className="rounded-xl border border-slate-200 p-4">
+                  <legend className="px-1 text-sm font-bold">También contiene (opcional)</legend>
+                  <p className="mb-3 text-xs text-slate-500">Marca otros trámites que aparecen dentro del mismo PDF. Estas etiquetas ayudan a encontrarlo; no cambian la vigencia ni los documentos obligatorios.</p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {opcionesEtiquetas.map((opcion) => (
+                      <label key={opcion.valor} className="flex items-start gap-2 text-sm text-slate-700">
+                        <input type="checkbox" className="mt-0.5" checked={fileData.etiquetas.includes(opcion.valor)}
+                          disabled={!fileData.etiquetas.includes(opcion.valor) && fileData.etiquetas.length >= 5}
+                          onChange={(e) => setFileData((actual) => ({ ...actual, etiquetas: e.target.checked
+                            ? [...actual.etiquetas, opcion.valor]
+                            : actual.etiquetas.filter((valor) => valor !== opcion.valor) }))} />
+                        {opcion.etiqueta}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
+
+              {/* Los papeles del auto se asignan directamente si solo hay una unidad. */}
               {esDeUnidad && (
                 <div>
-                  <label className="block text-sm font-bold mb-2">¿De qué unidad?</label>
-                  {unidadesDelSocio.length === 0 ? (
+                  {editingDocument ? (
+                    <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-700">
+                      Unidad {nombreDeUnidad(editingDocument.vehiculo_id)}
+                    </p>
+                  ) : unidadesDelSocio.length === 0 ? (
                     <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-700">
                       Este socio no tiene ninguna unidad registrada. Registra primero el vehículo:
                       este documento describe el auto, no a la persona.
                     </p>
+                  ) : unidadesDelSocio.length === 1 ? (
+                    <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-700">
+                      Se asignará a la unidad <strong>{unidadesDelSocio[0].numero_vehiculo} · {unidadesDelSocio[0].identificador ?? unidadesDelSocio[0].placa}</strong>.
+                    </p>
                   ) : (
                     <>
+                      <label className="block text-sm font-bold mb-2">¿De qué unidad?</label>
                       <select
                         required value={fileData.vehiculo_id}
-                        onChange={(e) => setFileData({ ...fileData, vehiculo_id: e.target.value })}
+                        onChange={(e) => setFileData({ ...fileData, vehiculo_id: e.target.value, fecha_emision: '', fecha_vencimiento: '' })}
                         className="w-full px-4 py-3 bg-slate-100 rounded-xl border-none focus:ring-2 focus:ring-yellow-400"
                       >
                         <option value="" disabled>-- Selecciona la unidad --</option>
                         {unidadesDelSocio.map((u) => (
                           <option key={u.id} value={u.id}>
-                            {u.numero_vehiculo} · {u.placa}
+                            {u.numero_vehiculo} · {u.identificador ?? u.placa}
                           </option>
                         ))}
                       </select>
@@ -552,7 +717,7 @@ const ExpedientesScreen = () => {
                 <div>
                   <label className="block text-sm font-bold mb-2">Fecha de vencimiento</label>
                   <input
-                    type="date" required min={hoyLocal()} value={fileData.fecha_vencimiento}
+                    type="date" required min={SINCRONIZABLES.includes(fileData.tipo_expediente) ? undefined : hoyLocal()} value={fileData.fecha_vencimiento}
                     onChange={(e) => setFileData({ ...fileData, fecha_vencimiento: e.target.value })}
                     className="w-full px-4 py-3 bg-slate-100 rounded-xl border-none focus:ring-2 focus:ring-yellow-400"
                   />
@@ -579,16 +744,17 @@ const ExpedientesScreen = () => {
               )}
 
               <div>
-                <label className="block text-sm font-bold mb-2">Seleccionar Archivo (PDF o Imagen)</label>
+                <label className="block text-sm font-bold mb-2">{editingDocument ? 'Reemplazar archivo (opcional)' : 'Seleccionar archivo (PDF o imagen)'}</label>
+                {editingDocument && <p className="mb-2 text-xs text-slate-500">Archivo actual: {editingDocument.tipo_documento.toUpperCase()}. Si no eliges otro, se conserva.</p>}
                 <div className="relative group">
                   <input 
-                    type="file" required accept=".pdf,.jpg,.jpeg,.png"
+                    type="file" required={!editingDocument} accept=".pdf,.jpg,.jpeg,.png"
                     onChange={(e) => setFileData({...fileData, archivo: e.target.files[0]})}
                     className="absolute inset-0 opacity-0 cursor-pointer z-10"
                   />
                   <div className="border-2 border-dashed border-slate-200 rounded-2xl p-8 text-center group-hover:border-yellow-400 transition-colors">
                     <Upload className="w-8 h-8 mx-auto mb-2 text-slate-300 group-hover:text-yellow-500" />
-                    <p className="text-xs text-slate-500">{fileData.archivo ? fileData.archivo.name : "Haga clic o arrastre aquí"}</p>
+                    <p className="text-xs text-slate-500">{fileData.archivo ? fileData.archivo.name : editingDocument ? 'Elegir un archivo nuevo' : 'Haga clic o arrastre aquí'}</p>
                   </div>
                 </div>
               </div>
@@ -597,7 +763,7 @@ const ExpedientesScreen = () => {
                 type="submit" disabled={isUploading}
                 className="w-full py-4 bg-slate-900 text-yellow-400 rounded-2xl font-bold hover:bg-slate-800 transition-all flex justify-center items-center"
               >
-                {isUploading ? <><Loader2 className="w-5 h-5 animate-spin mr-2" /> Subiendo...</> : "Empezar Subida"}
+                {isUploading ? <><Loader2 className="w-5 h-5 animate-spin mr-2" /> Guardando...</> : editingDocument ? 'Guardar cambios' : 'Empezar subida'}
               </button>
             </form>
           </div>

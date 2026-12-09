@@ -40,6 +40,58 @@ class ExpedienteClasificadoTest extends TestCase
         return $this->unidades[$socio->id] ??= $this->crearVehiculo($socio);
     }
 
+    public function test_un_pdf_puede_tener_etiquetas_adicionales_sin_acreditar_papeles_de_la_unidad(): void
+    {
+        $token = $this->tokenDe($this->crearUsuario('operador'));
+        [$socio, $usuario] = $this->crearSocioConCuenta();
+        $this->unidadDe($socio);
+
+        $documento = $this->api($token)->post('/api/expedientes', [
+            'socio_id' => $socio->id,
+            'nombre_documento' => 'Cambio de socio y habilitacion',
+            'tipo_expediente' => 'cambio_socio',
+            'etiquetas' => '["habilitacion","deshabilitacion"]',
+            'archivo' => UploadedFile::fake()->create('resolucion.pdf', 100, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertCreated()
+            ->assertJsonPath('expediente.etiquetas.0', 'habilitacion')
+            ->assertJsonPath('expediente.etiquetas_legibles.1', 'Resolución de deshabilitación')
+            ->json('expediente');
+
+        $resumen = $this->api($token)->getJson('/api/expedientes/resumen')->assertOk()->json('unidades.0.faltantes');
+        $this->assertContains('habilitacion', array_column($resumen, 'tipo'));
+
+        $this->api($this->tokenDe($usuario))->getJson('/api/mis-documentos')->assertOk()
+            ->assertJsonPath('documentos.0.etiquetas_legibles.0', 'Resolución de habilitación');
+
+        $this->api($token)->patchJson("/api/expedientes/{$documento['id']}", [
+            'nombre_documento' => 'Resolucion corregida',
+            'etiquetas' => ['deshabilitacion'],
+        ])->assertOk()->assertJsonPath('expediente.etiquetas.0', 'deshabilitacion');
+    }
+
+    public function test_las_etiquetas_rechazan_valores_desconocidos_repetidos_y_el_tipo_principal(): void
+    {
+        $token = $this->tokenDe($this->crearUsuario('operador'));
+        $socio = $this->crearSocio();
+        foreach ([['inventada'], ['habilitacion', 'habilitacion'], ['cambio_socio']] as $etiquetas) {
+            $this->api($token)->post('/api/expedientes', [
+                'socio_id' => $socio->id,
+                'nombre_documento' => 'Resolucion',
+                'tipo_expediente' => 'cambio_socio',
+                'etiquetas' => json_encode($etiquetas),
+                'archivo' => UploadedFile::fake()->create('resolucion.pdf', 100, 'application/pdf'),
+            ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('etiquetas.0');
+        }
+
+        $this->api($token)->post('/api/expedientes', [
+            'socio_id' => $socio->id,
+            'nombre_documento' => 'Resolucion',
+            'tipo_expediente' => 'cambio_socio',
+            'etiquetas' => '{"otro":"habilitacion"}',
+            'archivo' => UploadedFile::fake()->create('resolucion.pdf', 100, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('etiquetas');
+    }
+
     /**
      * Crea un documento directo en la base, saltando la validacion del alta.
      *

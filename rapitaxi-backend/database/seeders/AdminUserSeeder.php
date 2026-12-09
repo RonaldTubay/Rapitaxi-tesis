@@ -23,7 +23,7 @@ class AdminUserSeeder extends Seeder
         $email = env('ADMIN_EMAIL');
         $password = env('ADMIN_PASSWORD');
 
-        if (! $email || ! $password) {
+        if (! $email || ! $password || User::role('admin')->exists()) {
             return;
         }
 

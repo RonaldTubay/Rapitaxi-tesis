@@ -11,9 +11,9 @@ use App\Models\Socio;
 use App\Models\Vehiculo;
 use App\Services\PlanMantenimiento;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 use App\Models\Expediente;
 use App\Services\ArchivoPrivado;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * Todo lo que un usuario con rol "socio" puede hacer por si mismo: ver su
@@ -63,7 +63,7 @@ class SocioPortalController extends Controller
 
         // Sus unidades de hoy: la matricula y la habilitacion son del auto, y el
         // socio tiene que seguir viendolas aunque no cuelguen de su ficha.
-        $unidades = $socio->vehiculos()->get(['id', 'numero_vehiculo', 'placa']);
+        $unidades = $socio->vehiculos()->get(['id', 'numero_vehiculo', 'placa', 'ramv']);
         $nombreDeUnidad = $unidades->pluck('numero_vehiculo', 'id');
 
         $suyos = Expediente::where(function ($q) use ($socio, $unidades) {
@@ -107,6 +107,7 @@ class SocioPortalController extends Controller
             'nombre_documento' => $e->nombre_documento,
             'tipo' => $e->tipo_expediente,
             'etiqueta' => $e->tipo_etiqueta,
+            'etiquetas_legibles' => $e->etiquetas_legibles,
             'numero_documento' => $e->numero_documento,
             'fecha_emision' => $e->fecha_emision?->toDateString(),
             'fecha_vencimiento' => $e->fecha_vencimiento?->toDateString(),
@@ -164,7 +165,7 @@ class SocioPortalController extends Controller
     }
     private function perfilPublico(Socio $socio): array
     {
-        $socio->loadMissing('vehiculos');
+        $socio->loadMissing('vehiculos', 'cupos.vehiculo');
 
         return [
             'id' => $socio->id,
@@ -174,10 +175,18 @@ class SocioPortalController extends Controller
             'correo' => $socio->correo,
             'direccion' => $socio->direccion,
             'estado' => $socio->estado,
+            'cupos' => $socio->cupos->map(fn ($c) => [
+                'id' => $c->id,
+                'numero' => $c->numero,
+                'fecha_asignacion' => $c->fecha_asignacion?->toDateString(),
+                'tiene_vehiculo' => $c->vehiculo !== null,
+            ])->values(),
             'vehiculos' => $socio->vehiculos->map(fn ($v) => [
                 'id' => $v->id,
                 'numero_vehiculo' => $v->numero_vehiculo,
                 'placa' => $v->placa,
+                'ramv' => $v->ramv,
+                'identificador' => $v->identificador,
                 'marca' => $v->marca,
                 'tipo_vehiculo' => $v->tipo_vehiculo,
                 'combustible' => $v->combustible,
@@ -266,6 +275,15 @@ class SocioPortalController extends Controller
             ->orderByDesc('revisado_en')
             ->get(['id', 'vehiculo_id', 'tipo_mantenimiento', 'fecha_mantenimiento', 'motivo_rechazo']);
 
+        // El socio ve el estado de los trabajos que el administrador registro en su
+        // unidad. El plan de frecuencias solo muestra trabajos completados.
+        $trabajosTaller = Mantenimiento::whereIn('vehiculo_id', $vehiculos->pluck('id'))
+            ->where('origen', 'staff')
+            ->orderByDesc('fecha_mantenimiento')
+            ->orderByDesc('id')
+            ->get(['id', 'vehiculo_id', 'tipo_mantenimiento', 'fecha_mantenimiento', 'estado', 'naturaleza', 'kilometraje_actual', 'proximo_mantenimiento_km', 'observaciones', 'revision_estado', 'motivo_rechazo'])
+            ->groupBy('vehiculo_id');
+
         // Ultima RTV aprobada de cada unidad: el proyecto promete avisar al
         // socio antes de que expire, no solo dejar constancia de que se hizo.
         $revisiones = \App\Models\Revision::whereIn('vehiculo_id', $vehiculos->pluck('id'))
@@ -277,6 +295,7 @@ class SocioPortalController extends Controller
         foreach ($unidades as &$unidad) {
             $unidad['pendientes_revision'] = $pendientes->where('vehiculo_id', $unidad['id'])->values();
             $unidad['rechazados'] = $rechazados->where('vehiculo_id', $unidad['id'])->values();
+            $unidad['trabajos_taller'] = $trabajosTaller->get($unidad['id'], collect())->values();
 
             $ultima = $revisiones->get($unidad['id'])?->first();
             $unidad['revision_tecnica'] = $ultima ? [
@@ -289,6 +308,8 @@ class SocioPortalController extends Controller
 
         return response()->json([
             'unidades' => $unidades,
+            'cupos_sin_vehiculo' => $socio->cupos()->whereDoesntHave('vehiculo')
+                ->orderBy('numero')->get(['id', 'numero', 'fecha_asignacion']),
             'tipos_mantenimiento' => ConfiguracionMantenimiento::orderBy('tipo_mantenimiento')->pluck('tipo_mantenimiento'),
         ], 200);
     }
@@ -306,17 +327,14 @@ class SocioPortalController extends Controller
             return response()->json(['message' => 'Esta unidad no esta registrada a tu nombre.'], 404);
         }
 
-        $tiposValidos = ConfiguracionMantenimiento::pluck('tipo_mantenimiento')->all();
-
         $request->validate([
-            'tipo_mantenimiento' => ['required', Rule::in($tiposValidos)],
-            'fecha_mantenimiento' => 'required|date|before_or_equal:' . Calendario::hoyString()
-                . '|after_or_equal:' . Calendario::hoy()->subYear()->toDateString(),
+            'tipo_mantenimiento' => 'required|string|max:80',
+            'fecha_mantenimiento' => 'nullable|date|in:' . Calendario::hoyString(),
             'kilometraje_actual' => 'required|integer|min:1|max:9999999',
             // Si fue por una falla o por mantenimiento planificado.
             'naturaleza' => 'required|in:Preventivo,Correctivo',
             'observaciones' => 'required|string|max:800',
-            'comprobante' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120',
+            'comprobante' => 'required|file|mimes:pdf,jpg,jpeg,png|max:2048',
         ]);
 
         $yaEnviado = Mantenimiento::where('vehiculo_id', $vehiculo->id)
@@ -335,7 +353,7 @@ class SocioPortalController extends Controller
         app(MantenimientoController::class)->validarKilometrajeNoRetrocede(
             $vehiculo->id,
             (int) $request->kilometraje_actual,
-            (string) $request->fecha_mantenimiento
+            Calendario::hoyString()
         );
 
         $ruta = $request->file('comprobante')->store('comprobantes_mantenimiento', 's3');
@@ -343,7 +361,7 @@ class SocioPortalController extends Controller
         $mantenimiento = Mantenimiento::create([
             'vehiculo_id' => $vehiculo->id,
             'tipo_mantenimiento' => $request->tipo_mantenimiento,
-            'fecha_mantenimiento' => $request->fecha_mantenimiento,
+            'fecha_mantenimiento' => Calendario::hoyString(),
             'kilometraje_actual' => $request->kilometraje_actual,
             'naturaleza' => $request->naturaleza,
             'observaciones' => $request->observaciones,
@@ -362,6 +380,89 @@ class SocioPortalController extends Controller
                 'fecha_mantenimiento' => $mantenimiento->fecha_mantenimiento,
             ],
         ], 201);
+    }
+
+    // El socio puede avanzar un trabajo de su unidad. Al terminarlo aporta
+    // el recibo y queda pendiente de revision antes de actualizar el plan.
+    public function actualizarMantenimiento(Request $request, $vehiculoId, $mantenimientoId)
+    {
+        $socio = $this->socioAutenticado($request);
+        $vehiculo = Vehiculo::where('id', $vehiculoId)->where('socio_id', $socio->id)->first();
+        $mantenimiento = $vehiculo
+            ? Mantenimiento::where('id', $mantenimientoId)
+                ->where('vehiculo_id', $vehiculo->id)->where('origen', 'staff')->first()
+            : null;
+
+        if (! $mantenimiento) {
+            return response()->json(['message' => 'Trabajo no encontrado para tu unidad.'], 404);
+        }
+
+        $request->validate(['estado' => 'required|in:En Proceso,Completado']);
+
+        if ($mantenimiento->revision_estado === 'Pendiente'
+            || ($mantenimiento->estado === 'Completado' && $mantenimiento->revision_estado !== 'Rechazado')) {
+            return response()->json(['message' => 'Este trabajo ya fue finalizado o esta pendiente de revision.'], 422);
+        }
+
+        if ($request->estado === 'En Proceso') {
+            if ($mantenimiento->estado !== 'Programado') {
+                return response()->json(['message' => 'Solo un trabajo programado puede pasar a En Proceso.'], 422);
+            }
+
+            $mantenimiento->update([
+                'estado' => 'En Proceso',
+                'fecha_mantenimiento' => Calendario::hoyString(),
+            ]);
+        } else {
+            $descripcion = trim((string) $mantenimiento->observaciones) ?: $mantenimiento->tipo_mantenimiento;
+            $request->validate([
+                'kilometraje_actual' => 'required|integer|min:1|max:9999999',
+                'proximo_mantenimiento_km' => 'nullable|integer|gt:kilometraje_actual|max:9999999',
+                'comprobante' => 'required|file|mimes:pdf,jpg,jpeg,png|max:2048',
+            ]);
+
+            if (in_array($mantenimiento->tipo_mantenimiento, ['Cambio de Aceite', 'Frenos', 'Llantas'], true)) {
+                $request->validate([
+                    'proximo_mantenimiento_km' => 'required|integer|gt:kilometraje_actual|max:9999999',
+                ]);
+            }
+
+            app(MantenimientoController::class)->validarKilometrajeNoRetrocede(
+                $vehiculo->id,
+                (int) $request->kilometraje_actual,
+                Calendario::hoyString(),
+                $mantenimiento->id
+            );
+
+            $rutaAnterior = $mantenimiento->comprobante_ruta;
+            $ruta = $request->file('comprobante')->store('comprobantes_mantenimiento', 's3');
+            $mantenimiento->update([
+                'estado' => 'Completado',
+                'fecha_mantenimiento' => Calendario::hoyString(),
+                'kilometraje_actual' => $request->kilometraje_actual,
+                'proximo_mantenimiento_km' => $request->proximo_mantenimiento_km,
+                'observaciones' => $descripcion,
+                'comprobante_ruta' => $ruta,
+                'revision_estado' => 'Pendiente',
+                'motivo_rechazo' => null,
+                'revisado_por' => null,
+                'revisado_en' => null,
+            ]);
+            if ($rutaAnterior) {
+                Storage::disk('s3')->delete($rutaAnterior);
+            }
+        }
+
+        return response()->json([
+            'message' => $request->estado === 'Completado'
+                ? 'Trabajo finalizado. El administrador revisara el comprobante.'
+                : 'El trabajo ahora esta en proceso.',
+            'mantenimiento' => [
+                'id' => $mantenimiento->id,
+                'estado' => $mantenimiento->estado,
+                'revision_estado' => $mantenimiento->revision_estado,
+            ],
+        ]);
     }
 
     // 4. Subir el comprobante de mi pago mensual. Queda "Pendiente" hasta

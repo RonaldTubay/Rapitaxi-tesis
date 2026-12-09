@@ -91,28 +91,28 @@ const MiPerfilScreen = () => {
   return (
     <div className="space-y-6">
       {/* Encabezado: presenta al socio, en vez de arrancar directo con una tabla de datos */}
-      <div className="relative overflow-hidden rounded-2xl bg-slate-900 p-6 sm:p-8 shadow-sm">
+      <div className="relative overflow-hidden rounded-2xl bg-[#FFCC00] p-6 sm:p-8 shadow-sm">
         <div className="pointer-events-none absolute -right-10 -top-16 h-48 w-48 rounded-full bg-yellow-400/10 blur-2xl" />
         <div className="pointer-events-none absolute -bottom-16 left-1/3 h-40 w-40 rounded-full bg-yellow-400/5 blur-2xl" />
         <div className="relative flex flex-col sm:flex-row sm:items-center gap-5">
-          <div className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl bg-[#FFCC00] text-slate-900 text-xl font-extrabold shadow-md">
+          <div className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-yellow-400 text-xl font-extrabold shadow-md">
             {initialesDe(socio.nombre)}
           </div>
           <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-extrabold text-white truncate">{socio.nombre}</h1>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 truncate">{socio.nombre}</h1>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center px-3 py-1 rounded-full bg-white/10 text-slate-200 text-xs font-semibold">
+              <span className="inline-flex items-center px-3 py-1 rounded-full bg-slate-900/10 dark:bg-neutral-800 text-slate-800 text-xs font-semibold">
                 <IdCard className="w-3.5 h-3.5 mr-1.5" /> {socio.cedula || 'Cédula no registrada'}
               </span>
               <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold ${
-                socio.estado === 'Activo' ? 'bg-green-400/20 text-green-300' : 'bg-red-400/20 text-red-300'
+                socio.estado === 'Activo' ? 'bg-green-400/20 text-green-700' : 'bg-red-400/20 text-red-700'
               }`}>
                 Socio {socio.estado}
               </span>
             </div>
           </div>
         </div>
-        <p className="relative mt-5 text-xs text-slate-400">
+        <p className="relative mt-5 text-xs text-slate-700">
           Tu nombre, cédula y estado de afiliación los administra la cooperativa — para corregirlos, contacta al administrador.
         </p>
       </div>
@@ -120,6 +120,19 @@ const MiPerfilScreen = () => {
       {/* En pantallas grandes, contacto y vehiculos van lado a lado para no
           dejar el layout como una tira vertical angosta con espacio vacio. */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+
+      {socio.cupos?.length > 0 && (
+        <section className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm lg:col-span-2">
+          <h2 className="text-lg font-bold text-slate-800">Mis cupos</h2>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {socio.cupos.map((cupo) => (
+              <span key={cupo.id} className="rounded-lg bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-800">
+                Cupo {cupo.numero} · {cupo.tiene_vehiculo ? 'Con vehículo' : 'Sin vehículo'}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Datos de contacto: editables por el socio */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
@@ -188,7 +201,7 @@ const MiPerfilScreen = () => {
                 <div className="min-w-0">
                   <p className="font-bold text-slate-800 truncate">Unidad {v.numero_vehiculo} · {v.marca} · {v.tipo_vehiculo}</p>
                   <span className="inline-block mt-1 px-2 py-0.5 rounded border-2 border-slate-800 bg-yellow-300 text-slate-900 text-xs font-extrabold tracking-wider font-mono">
-                    {v.placa}
+                    {v.identificador ?? v.placa}
                   </span>
                 </div>
               </div>

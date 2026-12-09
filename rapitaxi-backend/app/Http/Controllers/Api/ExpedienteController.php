@@ -8,6 +8,7 @@ use App\Models\Expediente;
 use App\Models\Socio;
 use App\Models\Vehiculo;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use App\Services\ArchivoPrivado;
@@ -58,6 +59,8 @@ class ExpedienteController extends Controller
 
         return response()->json([
             'tipos' => $tipos,
+            'etiquetas_adicionales' => collect(Expediente::ETIQUETAS_ADICIONALES)
+                ->map(fn ($etiqueta, $valor) => ['valor' => $valor, 'etiqueta' => $etiqueta])->values(),
             'dias_aviso_vencimiento' => Expediente::DIAS_AVISO_VENCIMIENTO,
         ], 200);
     }
@@ -100,7 +103,7 @@ class ExpedienteController extends Controller
             ->when($request->filled('vehiculo_id'), fn ($q) => $q->where('id', $request->vehiculo_id))
             ->when($request->filled('socio_id'), fn ($q) => $q->where('socio_id', $request->socio_id))
             ->orderBy('numero_vehiculo')
-            ->get(['id', 'numero_vehiculo', 'placa', 'socio_id']);
+            ->get(['id', 'numero_vehiculo', 'placa', 'ramv', 'socio_id']);
 
         $deUnidades = $unidades->isEmpty()
             ? collect()
@@ -113,6 +116,8 @@ class ExpedienteController extends Controller
                 'vehiculo_id' => $unidad->id,
                 'numero_vehiculo' => $unidad->numero_vehiculo,
                 'placa' => $unidad->placa,
+                'ramv' => $unidad->ramv,
+                'identificador' => $unidad->identificador,
                 'socio_id' => $unidad->socio_id,
             ]
         ));
@@ -169,6 +174,7 @@ class ExpedienteController extends Controller
     // 4. Subir un documento al expediente de un socio
     public function store(Request $request)
     {
+        $this->normalizarEtiquetas($request);
         $tiposValidos = array_keys(Expediente::TIPOS);
 
         $ambito = Expediente::ambitoDe((string) $request->tipo_expediente);
@@ -181,6 +187,12 @@ class ExpedienteController extends Controller
             'vehiculo_id'       => [Rule::requiredIf($esDeUnidad), 'nullable', Rule::exists('vehiculos', 'id')->whereNull('deleted_at')],
             'nombre_documento'  => 'required|string|max:80',
             'tipo_expediente'   => ['required', Rule::in($tiposValidos)],
+            'etiquetas'         => ['sometimes', 'array', 'max:5', function ($atributo, $valor, $fallar) {
+                if (! is_array($valor) || ! array_is_list($valor)) {
+                    $fallar('Las etiquetas deben ser una lista.');
+                }
+            }],
+            'etiquetas.*'       => ['string', 'distinct', Rule::in(array_keys(Expediente::etiquetasDisponibles())), Rule::notIn([$request->tipo_expediente])],
             'numero_documento'  => 'nullable|string|max:60',
             'fecha_emision'     => 'nullable|date|before_or_equal:' . Calendario::hoyString(),
             // Un documento caduca despues de emitirse, nunca antes.
@@ -197,7 +209,10 @@ class ExpedienteController extends Controller
         // ella el documento no puede entrar en el control de vencimientos.
         if (Expediente::TIPOS[$request->tipo_expediente]['vence']) {
             $request->validate([
-                'fecha_vencimiento' => 'required|date|after:' . Calendario::hoyString(),
+                // Una matricula o habilitacion vencida tambien debe poder archivarse.
+                'fecha_vencimiento' => in_array($request->tipo_expediente, ['matricula', 'habilitacion'], true)
+                    ? 'required|date'
+                    : 'required|date|after:' . Calendario::hoyString(),
             ], [], ['fecha_vencimiento' => 'fecha de vencimiento']);
         }
 
@@ -211,6 +226,7 @@ class ExpedienteController extends Controller
             'nombre_documento'  => $request->nombre_documento,
             'tipo_documento'    => strtolower($file->extension()),
             'tipo_expediente'   => $request->tipo_expediente,
+            'etiquetas'         => $request->input('etiquetas', []),
             'numero_documento'  => $request->numero_documento,
             'fecha_emision'     => $request->fecha_emision,
             'fecha_vencimiento' => $request->fecha_vencimiento,
@@ -267,6 +283,89 @@ class ExpedienteController extends Controller
         $vehiculo->save();
 
         return true;
+    }
+
+    public function update(Request $request, $id)
+    {
+        $this->normalizarEtiquetas($request);
+        $expediente = Expediente::findOrFail($id);
+        $tipo = $expediente->tipo_expediente;
+
+        $request->validate([
+            // La clasificacion y el titular no se cambian en una correccion del papel.
+            'tipo_expediente' => 'prohibited',
+            'etiquetas' => ['sometimes', 'array', 'max:5', function ($atributo, $valor, $fallar) {
+                if (! is_array($valor) || ! array_is_list($valor)) {
+                    $fallar('Las etiquetas deben ser una lista.');
+                }
+            }],
+            'etiquetas.*' => ['string', 'distinct', Rule::in(array_keys(Expediente::etiquetasDisponibles())), Rule::notIn([$tipo])],
+            'socio_id' => 'prohibited',
+            'vehiculo_id' => 'prohibited',
+            'nombre_documento' => 'required|string|max:80',
+            'numero_documento' => 'nullable|string|max:60',
+            'fecha_emision' => 'nullable|date|before_or_equal:' . Calendario::hoyString(),
+            'fecha_vencimiento' => [
+                Expediente::TIPOS[$tipo]['vence'] ? 'required' : 'nullable',
+                'date',
+                'after:fecha_emision',
+                ...(! in_array($tipo, ['matricula', 'habilitacion'], true) && Expediente::TIPOS[$tipo]['vence']
+                    ? ['after:' . Calendario::hoyString()] : []),
+            ],
+            'archivo' => 'sometimes|file|mimes:pdf,jpg,jpeg,png|max:5120',
+            'actualizar_unidad' => 'sometimes|boolean',
+        ]);
+
+        $rutaNueva = null;
+        if ($request->hasFile('archivo')) {
+            $rutaNueva = $request->file('archivo')->store('expedientes', 's3');
+            if (! $rutaNueva) {
+                return response()->json(['message' => 'No se pudo guardar el archivo nuevo. El documento anterior sigue disponible.'], 503);
+            }
+        }
+
+        $rutaAnterior = $expediente->ruta_archivo;
+        try {
+            $unidadActualizada = DB::transaction(function () use ($request, $expediente, $rutaNueva) {
+                $expediente->nombre_documento = $request->nombre_documento;
+                if ($request->exists('etiquetas')) {
+                    $expediente->etiquetas = $request->input('etiquetas');
+                }
+                $expediente->numero_documento = $request->numero_documento;
+                $expediente->fecha_emision = $request->fecha_emision;
+                $expediente->fecha_vencimiento = $request->fecha_vencimiento;
+                if ($rutaNueva) {
+                    $expediente->ruta_archivo = $rutaNueva;
+                    $expediente->tipo_documento = strtolower($request->file('archivo')->extension());
+                }
+                $expediente->save();
+
+                return $this->sincronizarVigenciaDeLaUnidad($request, $expediente);
+            });
+        } catch (\Throwable $error) {
+            if ($rutaNueva) {
+                Storage::disk('s3')->delete($rutaNueva);
+            }
+            throw $error;
+        }
+
+        if ($rutaNueva) {
+            Storage::disk('s3')->delete($rutaAnterior);
+        }
+
+        return response()->json([
+            'message' => 'Documento actualizado correctamente.',
+            'expediente' => $expediente->refresh(),
+            'unidad_actualizada' => $unidadActualizada,
+        ]);
+    }
+
+    private function normalizarEtiquetas(Request $request): void
+    {
+        $etiquetas = $request->input('etiquetas');
+        if (is_string($etiquetas)) {
+            $request->merge(['etiquetas' => json_decode($etiquetas, true)]);
+        }
     }
 
     public function destroy($id)

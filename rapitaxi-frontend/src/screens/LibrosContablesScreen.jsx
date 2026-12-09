@@ -4,6 +4,7 @@ import { API_URL } from '../apiConfig';
 import { showErrorToast, showSuccessToast } from '../utils/feedback';
 import { confirmDialog } from '../utils/confirmDialog';
 import { limitText } from '../utils/inputFormatters';
+const MAX_LIBRO_MB = 10;
 const LibrosContablesScreen = () => {
   const [libros, setLibros] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -44,7 +45,23 @@ const LibrosContablesScreen = () => {
     };
     setFormData({ ...formData, [name]: formatters[name] ? formatters[name](value) : value });
   };
-  const handleFileChange = (e) => setFile(e.target.files[0]);
+  const handleFileChange = (e) => {
+    const elegido = e.target.files?.[0] || null;
+    if (elegido && (!/\.pdf$/i.test(elegido.name) || (elegido.type && elegido.type !== 'application/pdf'))) {
+      setFile(null);
+      setFormError('Selecciona un archivo PDF.');
+      e.target.value = '';
+      return;
+    }
+    if (elegido && elegido.size > MAX_LIBRO_MB * 1024 * 1024) {
+      setFile(null);
+      setFormError(`El PDF no puede superar ${MAX_LIBRO_MB} MB.`);
+      e.target.value = '';
+      return;
+    }
+    setFile(elegido);
+    setFormError('');
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -75,8 +92,10 @@ const LibrosContablesScreen = () => {
         setFormData({ titulo: '', mes_anio: '', descripcion: '' });
         showSuccessToast('Libro contable subido exitosamente.');
       } else {
-        const errData = await response.json();
-        setFormError(errData.message || 'Error al subir el archivo.');
+        const errData = await response.json().catch(() => null);
+        setFormError(response.status === 413
+          ? `El PDF no puede superar ${MAX_LIBRO_MB} MB.`
+          : Object.values(errData?.errors || {}).flat().join(' ') || errData?.message || 'No se pudo subir el libro contable.');
       }
     } catch { setFormError('Error de conexión.'); }
     finally { setIsSubmitting(false); }
@@ -181,7 +200,18 @@ const LibrosContablesScreen = () => {
               {formError && <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs flex items-center font-bold"><AlertCircle className="w-4 h-4 mr-2" /> {formError}</div>}
               <input type="text" name="titulo" value={formData.titulo} onChange={handleInputChange} required maxLength="80" placeholder="Titulo" className="w-full px-4 py-3 bg-slate-100 rounded-xl outline-none" />
               <input type="text" name="mes_anio" value={formData.mes_anio} onChange={handleInputChange} required maxLength="30" placeholder="Mes/Ano" className="w-full px-4 py-3 bg-slate-100 rounded-xl outline-none" />
-              <input type="file" onChange={handleFileChange} accept=".pdf" required className="w-full" />
+              <div>
+                <label htmlFor="libro-pdf" className="block text-sm font-semibold text-slate-800 mb-1">Documento PDF</label>
+                <div className="relative rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 transition-colors hover:border-yellow-400 hover:bg-yellow-50 focus-within:ring-2 focus-within:ring-yellow-400">
+                  <input id="libro-pdf" type="file" onChange={handleFileChange} accept="application/pdf,.pdf" required
+                    className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0" />
+                  <div aria-hidden="true" className="flex flex-col items-center gap-1 px-4 py-5 text-center">
+                    <Upload className="h-7 w-7 text-amber-600" />
+                    <span className="break-all text-sm font-bold text-slate-800">{file ? file.name : 'Haz clic para subir el libro contable'}</span>
+                    <span className="text-xs text-slate-500">Solo PDF · máximo {MAX_LIBRO_MB} MB</span>
+                  </div>
+                </div>
+              </div>
               <textarea name="descripcion" value={formData.descripcion} onChange={handleInputChange} maxLength="500" placeholder="Descripcion..." className="w-full px-4 py-3 bg-slate-100 rounded-xl outline-none" />
               <button type="submit" disabled={isSubmitting} className="w-full py-4 bg-slate-900 text-yellow-400 rounded-2xl font-bold hover:bg-slate-800">
                 {isSubmitting ? <Loader2 className="animate-spin mx-auto" /> : 'Guardar'}

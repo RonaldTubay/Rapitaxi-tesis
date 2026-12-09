@@ -239,7 +239,7 @@ class ExpedienteDeLaUnidadTest extends TestCase
         $this->api($token)->postJson("/api/vehiculos/{$unidad->id}/traspasos", [
             'socio_nuevo_id' => $entrante->id,
             'fecha_traspaso' => $this->enMeses(-1),
-        ])->assertStatus(422)->assertJsonValidationErrors('expediente_id');
+        ])->assertStatus(422)->assertJsonValidationErrors('archivo_acta');
 
         $this->assertSame($saliente->id, $unidad->fresh()->socio_id, 'el cupo no debio cambiar de manos');
     }
@@ -316,6 +316,88 @@ class ExpedienteDeLaUnidadTest extends TestCase
 
         $this->assertSame($this->enAnios(1), $unidad->fecha_caducidad_matricula->toDateString());
         $this->assertSame($this->enAnios(-1), $unidad->fecha_matricula->toDateString());
+    }
+
+    public function test_se_puede_archivar_una_matricula_ya_vencida(): void
+    {
+        $token = $this->tokenDe($this->crearUsuario('operador'));
+        $unidad = $this->crearVehiculo($this->crearSocio());
+
+        $this->api($token)->post('/api/expedientes', [
+            'vehiculo_id' => $unidad->id,
+            'nombre_documento' => 'Matrícula vencida',
+            'tipo_expediente' => 'matricula',
+            'fecha_emision' => $this->enAnios(-2),
+            'fecha_vencimiento' => $this->enAnios(-1),
+            'actualizar_unidad' => true,
+            'archivo' => $this->pdf('matricula.pdf'),
+        ])->assertCreated()->assertJsonPath('unidad_actualizada', true);
+
+        $this->assertSame($this->enAnios(-1), $unidad->refresh()->fecha_caducidad_matricula->toDateString());
+    }
+
+    public function test_editar_los_datos_conserva_el_archivo_y_actualiza_la_vigencia(): void
+    {
+        $token = $this->tokenDe($this->crearUsuario('operador'));
+        $unidad = $this->crearVehiculo($this->crearSocio());
+        $documento = Expediente::create([
+            'vehiculo_id' => $unidad->id,
+            'nombre_documento' => 'Matrícula anterior',
+            'tipo_documento' => 'pdf',
+            'tipo_expediente' => 'matricula',
+            'numero_documento' => 'ANTERIOR',
+            'fecha_vencimiento' => $this->enAnios(1),
+            'ruta_archivo' => 'expedientes/original.pdf',
+        ]);
+        Storage::disk('s3')->put($documento->ruta_archivo, 'archivo original');
+
+        $this->api($token)->patchJson("/api/expedientes/{$documento->id}", [
+            'nombre_documento' => 'Matrícula corregida',
+            'numero_documento' => '',
+            'fecha_emision' => $this->enAnios(-2),
+            'fecha_vencimiento' => $this->enAnios(-1),
+            'actualizar_unidad' => true,
+        ])->assertOk()->assertJsonPath('unidad_actualizada', true)
+            ->assertJsonPath('expediente.nombre_documento', 'Matrícula corregida');
+
+        $documento->refresh();
+        $this->assertNull($documento->numero_documento);
+        $this->assertSame('expedientes/original.pdf', $documento->ruta_archivo);
+        Storage::disk('s3')->assertExists($documento->ruta_archivo);
+        $this->assertSame($this->enAnios(-1), $unidad->refresh()->fecha_caducidad_matricula->toDateString());
+    }
+
+    public function test_reemplazar_archivo_borra_el_anterior_solo_si_la_edicion_es_valida(): void
+    {
+        $token = $this->tokenDe($this->crearUsuario('operador'));
+        $socio = $this->crearSocio();
+        $documento = Expediente::create([
+            'socio_id' => $socio->id,
+            'nombre_documento' => 'Carta de cesión',
+            'tipo_documento' => 'pdf',
+            'tipo_expediente' => 'cesion',
+            'ruta_archivo' => 'expedientes/anterior.pdf',
+        ]);
+        Storage::disk('s3')->put($documento->ruta_archivo, 'archivo original');
+
+        $this->api($token)->post("/api/expedientes/{$documento->id}", [
+            '_method' => 'PATCH',
+            'nombre_documento' => 'Carta corregida',
+            'tipo_expediente' => 'matricula',
+            'archivo' => $this->pdf('nuevo.pdf'),
+        ], ['Accept' => 'application/json'])->assertStatus(422)->assertJsonValidationErrors('tipo_expediente');
+        Storage::disk('s3')->assertExists('expedientes/anterior.pdf');
+
+        $this->api($token)->post("/api/expedientes/{$documento->id}", [
+            '_method' => 'PATCH',
+            'nombre_documento' => 'Carta corregida',
+            'archivo' => $this->pdf('nuevo.pdf'),
+        ], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('expediente.nombre_documento', 'Carta corregida');
+
+        $rutaNueva = $documento->refresh()->ruta_archivo;
+        $this->assertNotSame('expedientes/anterior.pdf', $rutaNueva);
+        Storage::disk('s3')->assertExists($rutaNueva);
+        Storage::disk('s3')->assertMissing('expedientes/anterior.pdf');
     }
 
     public function test_sin_pedirlo_la_unidad_no_se_toca(): void

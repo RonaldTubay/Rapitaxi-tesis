@@ -80,6 +80,22 @@ class DashboardController extends Controller
                 ],
             ]);
 
+        // Las aprobaciones pendientes son una tarea del administrador y deben
+        // verse al entrar, aunque el trabajo ya figure como Completado.
+        $pendientesDeAprobacion = Mantenimiento::with('vehiculo.socio')
+            ->where('revision_estado', 'Pendiente')
+            ->whereHas('vehiculo')
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id');
+        $totalPendientesDeAprobacion = (clone $pendientesDeAprobacion)->count();
+        $ultimosPendientesDeAprobacion = $pendientesDeAprobacion->take(3)->get()
+            ->map(fn (Mantenimiento $m) => [
+                'id' => $m->id,
+                'tipo_mantenimiento' => $m->tipo_mantenimiento,
+                'numero_vehiculo' => $m->vehiculo->numero_vehiculo,
+                'socio' => $m->vehiculo->socio?->nombre,
+            ]);
+
         // El control de vencimientos es el eje del proyecto, pero hasta ahora el
         // sistema los calculaba y no se los decia a nadie: habia que entrar a
         // Expedientes y revisar socio por socio. Esto lo pone en la pantalla de
@@ -143,6 +159,10 @@ class DashboardController extends Controller
                 'dias_para_vencer' => $empresa->dias_para_vencer_permiso,
             ],
             'actividad_reciente' => $actividadReciente,
+            'mantenimientos_por_aprobar' => [
+                'total' => $totalPendientesDeAprobacion,
+                'recientes' => $ultimosPendientesDeAprobacion,
+            ],
         ], 200);
     }
 }

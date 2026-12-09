@@ -113,6 +113,7 @@ const DashboardScreen = () => {
   const recientes = stats?.actividad_reciente || [];
   const documentos = stats?.documentos || {};
   const permiso = stats?.permiso_operacion || {};
+  const porAprobar = stats?.mantenimientos_por_aprobar || { total: 0, recientes: [] };
   const vencidos = documentos.vencidos || [];
   const porVencer = documentos.por_vencer || [];
 
@@ -133,7 +134,7 @@ const DashboardScreen = () => {
           compania entera. Por eso va arriba y no dentro de una lista. */}
       {permiso.estado && !['Vigente', 'Sin registrar'].includes(permiso.estado) && (
         <Link
-          to="/configuracion"
+          to="/administracion/empresa"
           className={`mb-6 flex items-start gap-3 rounded-2xl border p-4 transition-colors sm:items-center ${
             permiso.estado === 'Vencido'
               ? 'border-red-200 bg-red-50 hover:bg-red-100'
@@ -190,20 +191,18 @@ const DashboardScreen = () => {
             o la lista mostraría menos registros de los que dice el número. */}
         <TarjetaKpi
           a="/mantenimiento"
-          titulo="En Taller"
-          irA="Ir al taller"
+          titulo="Mantenimientos pendientes"
+          irA="Ver mantenimientos"
           icono={<Wrench className="w-7 h-7" />}
           colorIcono="bg-orange-50 text-orange-500"
         >
           <h3 className="text-4xl font-black text-slate-800">{kpis.taller_pendientes}</h3>
         </TarjetaKpi>
 
-        {/* Unidades descuidadas. El socio paga sus propios trabajos; lo que la
-            compañía necesita vigilar es que la unidad no lleve medio año sin
-            pasar por el taller. */}
+        {/* Unidades sin un mantenimiento registrado en los ultimos meses. */}
         <TarjetaKpi
           a="/vehiculos"
-          titulo="Sin Taller"
+          titulo="Sin mantenimiento reciente"
           irA="Revisar unidades"
           icono={<AlertTriangle className="w-7 h-7" />}
           colorIcono={kpis.unidades_sin_mantenimiento > 0 ? 'bg-red-50 text-red-500' : 'bg-green-50 text-green-600'}
@@ -252,13 +251,10 @@ const DashboardScreen = () => {
         </div>
       )}
 
-      {/* =========================================
-          SEGUNDA FILA: Estado Legal y Actividad
-          ========================================= */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* Estado legal, aprobaciones y movimientos recientes. */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 2xl:grid-cols-12">
 
-        {/* COLUMNA IZQUIERDA: Estado de la Flota (1/3) */}
-        <div className="lg:col-span-1 bg-white rounded-3xl shadow-sm border border-slate-100 p-5 sm:p-8">
+        <div className="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm sm:p-8 2xl:col-span-4">
           <h3 className="text-lg sm:text-xl font-bold text-slate-800 mb-6 flex items-center">
             <ShieldCheck className="w-6 h-6 mr-2 text-green-500" /> Estatus Legal (RTV)
           </h3>
@@ -289,16 +285,42 @@ const DashboardScreen = () => {
           <div className="mt-8 p-5 bg-blue-50/50 rounded-2xl border border-blue-100">
             <h4 className="font-bold text-blue-900 mb-2 flex items-center"><TrendingUp className="w-4 h-4 mr-2"/> Resumen Rápido</h4>
             <p className="text-sm text-blue-700 leading-relaxed">
-              El sistema se encuentra monitoreando la actividad del taller y las fechas de matriculación. Mantén actualizados los expedientes para un 100% de operatividad.
+              El sistema monitorea los mantenimientos de la flota y las fechas de matriculación. Mantén actualizados los expedientes para un 100% de operatividad.
             </p>
           </div>
         </div>
 
-        {/* COLUMNA DERECHA: Actividad Reciente del Taller (2/3) */}
-        <div className="lg:col-span-2 bg-white rounded-3xl shadow-sm border border-slate-100 p-5 sm:p-8">
+        {porAprobar.total > 0 && (
+          <Link
+            to="/mantenimiento"
+            className="block rounded-3xl border border-yellow-200 bg-yellow-50 p-5 shadow-sm transition-colors hover:bg-yellow-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-yellow-400 sm:p-6 2xl:col-span-3"
+          >
+            <div className="flex items-center gap-3">
+              <span className="rounded-xl bg-yellow-400 p-2 text-slate-900"><FileWarning className="h-5 w-5" /></span>
+              <h3 className="text-base font-bold text-slate-900">Pendientes de aprobación</h3>
+            </div>
+            <p className="mt-5 text-3xl font-black text-slate-900">{porAprobar.total}</p>
+            <p className="mt-1 text-sm text-slate-600">
+              {porAprobar.total === 1 ? '1 mantenimiento pendiente de aprobación' : `${porAprobar.total} mantenimientos pendientes de aprobación`}
+            </p>
+            {porAprobar.recientes?.length > 0 && (
+              <ul className="mt-5 space-y-3 border-t border-yellow-200 pt-4 text-sm text-slate-700">
+                {porAprobar.recientes.map((trabajo) => (
+                  <li key={trabajo.id}>
+                    <span className="block font-semibold">Unidad {trabajo.numero_vehiculo} · {trabajo.tipo_mantenimiento}</span>
+                    {trabajo.socio && <span className="block text-xs text-slate-600">{trabajo.socio}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <span className="mt-5 flex items-center text-sm font-bold text-slate-800">Revisar solicitudes <ArrowRight className="ml-1 h-4 w-4" /></span>
+          </Link>
+        )}
+
+        <div className={`rounded-3xl border border-slate-100 bg-white p-5 shadow-sm sm:p-8 ${porAprobar.total > 0 ? 'lg:col-span-2 2xl:col-span-5' : '2xl:col-span-8'}`}>
           <div className="mb-6 flex items-center justify-between gap-3">
             <h3 className="text-lg sm:text-xl font-bold text-slate-800 flex items-center">
-              <Clock className="w-6 h-6 mr-2 text-orange-500" /> Últimos Movimientos en Taller
+              <Clock className="w-6 h-6 mr-2 text-orange-500" /> Últimos mantenimientos
             </h3>
             <Link
               to="/mantenimiento"
@@ -316,7 +338,7 @@ const DashboardScreen = () => {
             </div>
           ) : (
             <div className="space-y-4">
-              {/* Cada movimiento lleva al taller con esa unidad ya buscada: es el
+              {/* Cada movimiento lleva a Mantenimiento con esa unidad ya buscada: es el
                   atajo mas util del tablero, porque lo normal al ver un trabajo
                   reciente es querer el historial completo de esa unidad. */}
               {recientes.map((mant) => (

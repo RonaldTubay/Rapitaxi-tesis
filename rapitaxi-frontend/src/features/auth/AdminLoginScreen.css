@@ -1,0 +1,64 @@
+/* El acceso usa la misma base clara y el amarillo de marca del panel. */
+.login-screen.bg-slate-950 { background: var(--color-slate-200); }
+.login-screen .bg-slate-950 { background: white; }
+.login-screen .login-brand { background: #ffcc00; }
+.login-screen .login-form { background: var(--color-slate-100); }
+.login-screen .border-slate-800,
+.login-screen .border-slate-700 { border-color: var(--color-slate-200); }
+.login-screen .bg-slate-900 { background: var(--color-slate-100); }
+.login-screen .bg-slate-800,
+.login-screen .bg-slate-800\/50 { background: var(--color-slate-50); }
+.login-screen .bg-slate-900\/70 { background: rgb(255 255 255 / 55%); }
+.login-screen .text-white { color: var(--color-slate-900); }
+.login-screen .text-slate-300 { color: var(--color-slate-700); }
+.login-screen .text-slate-400 { color: var(--color-slate-600); }
+.login-screen .text-slate-500 { color: var(--color-slate-500); }
+.login-screen .login-brand .border-slate-800 { border-color: rgb(15 23 42 / 15%); }
+.login-screen .login-brand .bg-slate-900 { background: rgb(255 255 255 / 40%); }
+.login-screen .login-brand .text-yellow-400 { color: var(--color-slate-900); }
+.login-screen .login-brand .text-slate-500 { color: var(--color-slate-700); }
+.login-screen .login-brand .bg-blue-500\/10 { background: rgb(255 255 255 / 25%); }
+.login-screen .login-form .text-yellow-400 { color: #b77900; }
+.login-screen .login-form .bg-yellow-400 { background: #ffcc00; }
+.login-screen .login-form .bg-yellow-400.text-slate-900 { color: var(--color-slate-900); }
+.login-screen .login-form .hover\:text-yellow-400:hover { color: #926300; }
+.login-screen .login-form input { color: var(--color-slate-900); }
+.login-screen .login-form input[type='checkbox'] { accent-color: #ffcc00; }
+.login-screen .border-blue-400 { border-color: #d49b00; }
+.login-screen .bg-blue-400\/10 { background: rgb(255 204 0 / 15%); }
+.login-screen .text-blue-400,
+.login-screen .text-blue-300 { color: #805600; }
+.login-screen .text-red-400,
+.login-screen .text-red-300 { color: var(--color-red-700); }
+
+/* La preferencia guardada se aplica antes del primer render de React. */
+.dark .login-screen.bg-slate-950 { background: var(--color-neutral-900); }
+.dark .login-screen .bg-slate-950 { background: var(--color-neutral-800); }
+.dark .login-screen .login-brand { background: var(--color-neutral-950); }
+.dark .login-screen .login-form { background: var(--color-neutral-800); }
+.dark .login-screen .border-slate-800,
+.dark .login-screen .border-slate-700 { border-color: var(--color-neutral-600); }
+.dark .login-screen .bg-slate-900,
+.dark .login-screen .bg-slate-900\/70 { background: var(--color-neutral-800); }
+.dark .login-screen .bg-slate-800,
+.dark .login-screen .bg-slate-800\/50 { background: var(--color-neutral-700); }
+.dark .login-screen .text-white { color: var(--color-neutral-50); }
+.dark .login-screen .text-slate-300 { color: var(--color-neutral-200); }
+.dark .login-screen .text-slate-400 { color: var(--color-neutral-400); }
+.dark .login-screen .text-slate-500 { color: var(--color-neutral-400); }
+.dark .login-screen .login-brand .border-slate-800 { border-color: var(--color-neutral-700); }
+.dark .login-screen .login-brand .bg-slate-900 { background: var(--color-neutral-800); }
+.dark .login-screen .login-brand .text-yellow-400,
+.dark .login-screen .login-form .text-yellow-400 { color: var(--color-yellow-400); }
+.dark .login-screen .login-brand .text-slate-500 { color: var(--color-neutral-400); }
+.dark .login-screen .login-brand .bg-blue-500\/10 { background: rgb(234 179 8 / 10%); }
+.dark .login-screen .login-form .bg-yellow-400 { background: #ffcc00; }
+.dark .login-screen .login-form .bg-yellow-400.text-slate-900 { color: var(--color-slate-900); }
+.dark .login-screen .login-form input { color: var(--color-neutral-50); }
+.dark .login-screen .login-form input[type='checkbox'] { accent-color: #ffcc00; }
+.dark .login-screen .border-blue-400 { border-color: var(--color-yellow-400); }
+.dark .login-screen .bg-blue-400\/10 { background: rgb(255 204 0 / 12%); }
+.dark .login-screen .text-blue-400,
+.dark .login-screen .text-blue-300 { color: var(--color-yellow-300); }
+.dark .login-screen .text-red-400,
+.dark .login-screen .text-red-300 { color: var(--color-red-400); }

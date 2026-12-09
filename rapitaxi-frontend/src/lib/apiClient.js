@@ -22,16 +22,17 @@ class ApiError extends Error {
  */
 const request = async (path, { method = 'GET', body, headers, unauthenticatedOn401 = true } = {}) => {
   const token = getAuthToken();
+  const isFormData = body instanceof FormData;
 
   const response = await fetch(`${API_URL}${path}`, {
     method,
     headers: {
       Accept: 'application/json',
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: body ? (isFormData ? body : JSON.stringify(body)) : undefined,
   });
 
   const isJson = response.headers.get('content-type')?.includes('application/json');

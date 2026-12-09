@@ -1,4 +1,5 @@
-import { useCallback, useState, useEffect } from 'react';
+import { useCallback, useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { ArrowRightLeft, History, Search, Edit, Trash2, Loader2, AlertCircle, X, Save, Plus } from 'lucide-react';
 import { API_URL } from '../apiConfig';
 import Paginacion from '../components/Paginacion';
@@ -13,7 +14,17 @@ import { hoyLocal } from '../utils/fechas';
 
 // Igual a como la ANT/GAD clasifica "TIPO" en la resolucion de habilitacion.
 const TIPOS_VEHICULO = ['Sedán', 'Hatchback', 'SUV', 'Station Wagon', 'Furgoneta', 'Pickup', 'Van'];
+// La matricula abrevia la tecnologia del motor, y una abreviatura es una
+// trampa: GAS es gasolina, no gas. Se muestra al lado de cada opcion para que
+// quien transcribe no tenga que acordarse.
 const COMBUSTIBLES = ['Gasolina', 'Diesel', 'GLP', 'Eléctrico', 'Híbrido'];
+const ABREVIATURA_EN_MATRICULA = {
+  Gasolina: 'GAS',
+  Diesel: 'DIE / DIESEL',
+  GLP: 'MET / GAS MET',
+  'Eléctrico': 'ELE',
+  'Híbrido': 'HÍBRIDO',
+};
 // De la matricula y la habilitacion solo se transcriben las fechas. Lo demas que
 // traen esos papeles (chasis, motor, clase, cilindraje, pasajeros, disco,
 // capacidad de carga, segundo color, propietario y numero de resolucion) se
@@ -41,6 +52,8 @@ const estiloVigencia = (estado) => estado === 'Vencida' ? 'text-red-700 bg-red-5
 const VehiculosScreen = () => {
   const [vehiculos, setVehiculos] = useState([]);
   const [socios, setSocios] = useState([]); // Para el selector
+  const [cupos, setCupos] = useState([]);
+  const cupoDeEnlaceAbierto = useRef(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -51,9 +64,11 @@ const VehiculosScreen = () => {
   const [editingId, setEditingId] = useState(null);
 
   const [formData, setFormData] = useState({
+    cupo_id: '',
     socio_id: '',
     numero_vehiculo: '',
     placa: '',
+    ramv: '',
     marca: '',
     tipo_vehiculo: TIPOS_VEHICULO[0],
     combustible: COMBUSTIBLES[0],
@@ -90,16 +105,32 @@ const VehiculosScreen = () => {
         dir: orden.direccion,
       });
 
-      const [resVehiculos, resSocios] = await Promise.all([
+      const [resVehiculos, resSocios, resCupos] = await Promise.all([
         fetch(`${API_URL}/vehiculos?${params}`, { headers }),
-        fetch(`${API_URL}/socios?select=1`, { headers }) // Solo para el desplegable
+        fetch(`${API_URL}/socios?select=1`, { headers }),
+        fetch(`${API_URL}/cupos?select=1`, { headers }),
       ]);
 
-      if (resVehiculos.ok && resSocios.ok) {
+      if (resVehiculos.ok && resSocios.ok && resCupos.ok) {
         const { data, ...paginacion } = await resVehiculos.json();
+        const listaCupos = await resCupos.json();
         setVehiculos(data);
         setMeta(paginacion);
         setSocios(await resSocios.json());
+        setCupos(listaCupos);
+        const cupoId = new URLSearchParams(window.location.search).get('cupo_id');
+        if (cupoId && !cupoDeEnlaceAbierto.current) {
+          cupoDeEnlaceAbierto.current = true;
+          const elegido = listaCupos.find((c) => String(c.id) === cupoId && !c.vehiculo);
+          if (elegido) {
+            setFormData({ cupo_id: String(elegido.id), socio_id: String(elegido.socio_id), numero_vehiculo: elegido.numero,
+              placa: '', ramv: '', marca: '', tipo_vehiculo: TIPOS_VEHICULO[0], combustible: COMBUSTIBLES[0],
+              anio_fabricacion: '', fecha_ingreso: '', ...PAPELES_VACIOS });
+            setEditingId(null);
+            setFormError('');
+            setIsModalOpen(true);
+          }
+        }
       } else {
         setError('Error al cargar la información.');
       }
@@ -118,14 +149,28 @@ const VehiculosScreen = () => {
     const formatters = {
       numero_vehiculo: formatUnitNumber,
       placa: formatPlate,
+      ramv: (v) => limitText(v.toUpperCase().replace(/[^A-Z0-9-]/g, ''), 20),
       marca: (input) => limitText(input, 50),
       anio_fabricacion: (input) => onlyDigits(input, 4),
     };
     setFormData({ ...formData, [name]: formatters[name] ? formatters[name](value) : value });
   };
 
+  const cuposDisponiblesDelSocio = cupos.filter((cupo) => !cupo.vehiculo
+    && String(cupo.socio_id) === String(formData.socio_id));
+
+  const seleccionarSocio = (e) => {
+    const socioId = e.target.value;
+    const disponibles = cupos.filter((cupo) => !cupo.vehiculo
+      && String(cupo.socio_id) === socioId);
+    const unico = disponibles.length === 1 ? disponibles[0] : null;
+    setFormData((actual) => ({ ...actual, socio_id: socioId,
+      cupo_id: unico ? String(unico.id) : '', numero_vehiculo: unico?.numero ?? '', fecha_ingreso: '' }));
+    setFormError('');
+  };
+
   const openCreateModal = () => {
-    setFormData({ socio_id: '', numero_vehiculo: '', placa: '', marca: '', tipo_vehiculo: TIPOS_VEHICULO[0], combustible: COMBUSTIBLES[0], anio_fabricacion: '', fecha_ingreso: '', ...PAPELES_VACIOS });
+    setFormData({ cupo_id: '', socio_id: '', numero_vehiculo: '', placa: '', ramv: '', marca: '', tipo_vehiculo: TIPOS_VEHICULO[0], combustible: COMBUSTIBLES[0], anio_fabricacion: '', fecha_ingreso: '', ...PAPELES_VACIOS });
     setEditingId(null);
     setFormError('');
     setIsModalOpen(true);
@@ -133,9 +178,11 @@ const VehiculosScreen = () => {
 
   const openEditModal = (v) => {
     setFormData({
+      cupo_id: v.cupo_id ?? '',
       socio_id: v.socio_id,
       numero_vehiculo: v.numero_vehiculo,
-      placa: v.placa,
+      placa: v.placa ?? '',
+      ramv: v.ramv ?? '',
       marca: v.marca,
       tipo_vehiculo: v.tipo_vehiculo,
       combustible: v.combustible,
@@ -154,6 +201,18 @@ const VehiculosScreen = () => {
     e.preventDefault();
     setIsSubmitting(true);
     setFormError('');
+
+    if (editingId === null && cuposDisponiblesDelSocio.length > 0 && !formData.cupo_id) {
+      setFormError('Selecciona el cupo de este socio antes de registrar el vehículo.');
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (!formData.placa.trim() && !formData.ramv.trim()) {
+      setFormError('Escribe la placa o, si la unidad todavía no está matriculada, su RAMV.');
+      setIsSubmitting(false);
+      return;
+    }
 
     const isEditing = editingId !== null;
     const url = isEditing ? `${API_URL}/vehiculos/${editingId}` : `${API_URL}/vehiculos`;
@@ -175,6 +234,8 @@ const VehiculosScreen = () => {
           showSuccessToast('Vehiculo actualizado exitosamente.');
         } else {
           setVehiculos([data.vehiculo, ...vehiculos]);
+          setCupos((actuales) => actuales.map((cupo) => String(cupo.id) === String(data.vehiculo.cupo_id)
+            ? { ...cupo, vehiculo: { id: data.vehiculo.id } } : cupo));
           showSuccessToast('Vehiculo registrado exitosamente.');
           window.dispatchEvent(new Event('notificacion_creada'));
         }
@@ -196,6 +257,8 @@ const VehiculosScreen = () => {
       });
       if (response.ok) {
         setVehiculos(vehiculos.filter(v => v.id !== id));
+        setCupos((actuales) => actuales.map((cupo) => cupo.vehiculo?.id === id
+          ? { ...cupo, vehiculo: null } : cupo));
         showSuccessToast('Vehiculo eliminado exitosamente.');
       }
     } catch { showErrorToast('Error al eliminar.'); }
@@ -205,6 +268,7 @@ const VehiculosScreen = () => {
     const term = searchTerm.toLowerCase();
     return v.numero_vehiculo?.toLowerCase().includes(term) || 
            v.placa?.toLowerCase().includes(term) ||
+           v.ramv?.toLowerCase().includes(term) ||
            (v.socio?.nombre ?? '').toLowerCase().includes(term);
   });
 
@@ -257,7 +321,7 @@ const VehiculosScreen = () => {
                 vehiculosFiltrados.map((v) => (
                   <tr key={v.id} className="hover:bg-slate-50 transition-colors">
                     <td className="p-4 font-bold text-slate-900 text-lg">{v.numero_vehiculo}</td>
-                    <td className="p-4 font-mono font-bold text-slate-700 bg-yellow-50 rounded-lg inline-block mt-2 px-3 py-1 border border-yellow-200">{v.placa}</td>
+                    <td className="p-4 font-mono font-bold text-slate-700 bg-yellow-50 rounded-lg inline-block mt-2 px-3 py-1 border border-yellow-200">{v.identificador ?? v.placa}</td>
                     <td className="p-4">
                       <div className="font-semibold text-slate-800">{v.socio?.nombre}</div>
                     </td>
@@ -294,6 +358,7 @@ const VehiculosScreen = () => {
               <div>
                 <h3 className="text-xl sm:text-2xl font-bold text-slate-900">{editingId ? 'Editar Vehículo' : 'Registrar Vehículo'}</h3>
                 <p className="text-slate-500 mt-1">Asigne los datos del activo al socio correspondiente.</p>
+                {!editingId && <p className="mt-1 text-sm text-blue-700">¿Aún no existe el auto? <Link to="/cupos" onClick={() => setIsModalOpen(false)} className="font-semibold underline">Registra solo el cupo</Link>.</p>}
               </div>
               <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1"><X className="w-6 h-6" /></button>
             </div>
@@ -302,24 +367,57 @@ const VehiculosScreen = () => {
               {formError && <div className="mb-4 bg-red-50 text-red-600 p-3 rounded-lg text-sm flex items-center"><AlertCircle className="w-4 h-4 mr-2" />{formError}</div>}
 
               <div className="space-y-4">
-                
                 {/* Selector de Socio */}
                 <div>
                   <label className="block text-sm font-semibold text-slate-800 mb-1">Propietario / Socio Asignado</label>
-                  <select name="socio_id" value={formData.socio_id} onChange={handleInputChange} required className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-yellow-400">
+                  <select name="socio_id" value={formData.socio_id} onChange={editingId ? handleInputChange : seleccionarSocio} disabled={Boolean(editingId)} required className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-yellow-400 disabled:opacity-60">
                     <option value="" disabled>-- Seleccione un socio --</option>
                     {socios.map(s => <option key={s.id} value={s.id}>{s.nombre} (C.I: {s.cedula || 'N/A'})</option>)}
                   </select>
                 </div>
 
+                {!editingId && formData.socio_id && (cuposDisponiblesDelSocio.length > 0 ? (
+                  <label className="block text-sm font-semibold text-slate-800">Cupo del socio
+                    <select value={formData.cupo_id} required onChange={(e) => {
+                      const elegido = cuposDisponiblesDelSocio.find((cupo) => String(cupo.id) === e.target.value);
+                      setFormData((actual) => ({ ...actual, cupo_id: e.target.value, numero_vehiculo: elegido?.numero ?? '' }));
+                      setFormError('');
+                    }} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                      <option value="" disabled>Selecciona un cupo sin vehículo</option>
+                      {cuposDisponiblesDelSocio.map((cupo) => <option key={cupo.id} value={cupo.id}>{cupo.numero}</option>)}
+                    </select>
+                    <span className="mt-1 block text-xs font-normal text-slate-500">{cuposDisponiblesDelSocio.length === 1
+                      ? 'Se seleccionó automáticamente el único cupo disponible.'
+                      : 'Este socio tiene varios cupos disponibles. Elige el que corresponde al vehículo.'}</span>
+                  </label>
+                ) : <p className="text-sm text-slate-500">Este socio no tiene cupos sin vehículo. Al guardar, se creará un cupo con el número que indiques.</p>)}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-semibold text-slate-800 mb-1">N° de Unidad</label>
-                    <input type="text" name="numero_vehiculo" value={formData.numero_vehiculo} onChange={handleInputChange} required maxLength="6" pattern="[0-9]{3}-[0-9]{2}" placeholder="Ej. 012-01" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-yellow-400 font-bold text-slate-800" />
+                    <input type="text" name="numero_vehiculo" value={formData.numero_vehiculo} onChange={handleInputChange} readOnly={Boolean(formData.cupo_id)} required maxLength="6" pattern="[0-9]{3}-[0-9]{2}" placeholder="Ej. 012-01" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-yellow-400 font-bold text-slate-800 read-only:opacity-60" />
                   </div>
                   <div>
-                    <label className="block text-sm font-semibold text-slate-800 mb-1">Placa (Única)</label>
-                    <input type="text" name="placa" value={formData.placa} onChange={handleInputChange} required maxLength="8" pattern="[A-Z]{3}-[0-9]{4}" placeholder="Ej. MBC-4650" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-yellow-400 font-mono uppercase text-slate-800" />
+                    <label className="block text-sm font-semibold text-slate-800 mb-1">Placa</label>
+                    <input type="text" name="placa" value={formData.placa} onChange={handleInputChange} maxLength="8" pattern="[A-Z]{3}-[0-9]{4}" placeholder="Ej. MBC-4650" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-yellow-400 font-mono uppercase text-slate-800" />
+                  </div>
+                </div>
+
+                {/* La resolucion de habilitacion encabeza esa casilla como
+                    "PLACA O RAMV": una unidad recien comprada todavia no esta
+                    matriculada y solo tiene RAMV. */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-800 mb-1">
+                      RAMV <span className="font-normal text-slate-400">(si aún no tiene placa)</span>
+                    </label>
+                    <input type="text" name="ramv" value={formData.ramv} onChange={handleInputChange} maxLength="20" placeholder="Ej. T03416489" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-yellow-400 font-mono uppercase text-slate-800" />
+                  </div>
+                  <div className="flex items-end">
+                    <p className="pb-3 text-xs text-slate-500">
+                      Hace falta <strong>la placa o el RAMV</strong>, no las dos. Un vehículo sin
+                      matricular se identifica por su RAMV hasta que reciba la placa.
+                    </p>
                   </div>
                 </div>
 
@@ -340,14 +438,14 @@ const VehiculosScreen = () => {
                   <div>
                     <label className="block text-sm font-semibold text-slate-800 mb-1">Tipo de Combustible</label>
                     <select name="combustible" value={formData.combustible} onChange={handleInputChange} required className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-yellow-400">
-                      {COMBUSTIBLES.map((c) => <option key={c} value={c}>{c}</option>)}
+                      {COMBUSTIBLES.map((c) => <option key={c} value={c}>{c} ({ABREVIATURA_EN_MATRICULA[c]})</option>)}
                     </select>
                   </div>
                   <div>
                     <label className="block text-sm font-semibold text-slate-800 mb-1">Año de Fabricación</label>
                     <input type="text" name="anio_fabricacion" value={formData.anio_fabricacion} onChange={handleInputChange} required inputMode="numeric" pattern="[0-9]{4}" maxLength="4" placeholder="Ej. 2018" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-yellow-400" />
                   </div>
-                  {editingId === null && (
+                  {editingId === null && !formData.cupo_id && (
                     <div>
                       <label className="block text-sm font-semibold text-slate-800 mb-1">
                         El socio la tiene desde <span className="font-normal text-slate-400">(opcional)</span>

@@ -3,11 +3,12 @@ import {
   ShieldCheck, Mail, Lock, ArrowRight, Loader2, AlertCircle, Clock,
   Eye, EyeOff, Users, CarFront, BarChart3,
 } from 'lucide-react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { showSuccessToast } from '../../utils/feedback';
 import { isRequired, isValidEmail, validateFields } from '../../utils/validators';
 import { ApiError } from '../../lib/apiClient';
 import { useAuth } from './AuthContext';
+import './AdminLoginScreen.css';
 
 const REMEMBER_EMAIL_KEY = 'rapitaxi_remembered_email';
 
@@ -85,11 +86,11 @@ const AdminLoginScreen = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4 lg:p-8">
+    <div className="login-screen min-h-screen bg-slate-950 flex items-center justify-center p-4 lg:p-8">
       <div className="w-full max-w-6xl grid overflow-hidden rounded-3xl border border-slate-800 bg-slate-950 shadow-2xl lg:grid-cols-2 animate-in fade-in zoom-in-95 duration-300">
 
         {/* PANEL IZQUIERDO: branding, oculto en pantallas chicas */}
-        <div className="relative hidden flex-col justify-between overflow-hidden bg-slate-950 p-12 lg:flex">
+        <div className="login-brand relative hidden flex-col justify-between overflow-hidden bg-slate-950 p-12 lg:flex">
           <div className="pointer-events-none absolute inset-0">
             <div className="absolute -left-24 -top-24 h-96 w-96 rounded-full bg-yellow-400/10 blur-3xl" />
             <div className="absolute -bottom-16 -right-16 h-80 w-80 rounded-full bg-blue-500/10 blur-3xl" />
@@ -140,7 +141,7 @@ const AdminLoginScreen = () => {
         </div>
 
         {/* PANEL DERECHO: formulario */}
-        <div className="flex items-center justify-center bg-slate-900 p-8 sm:p-12">
+        <div className="login-form flex items-center justify-center bg-slate-900 p-8 sm:p-12">
           <div className="w-full max-w-sm">
             <div className="mb-6 flex justify-center">
               <div className="relative flex h-20 w-20 items-center justify-center rounded-full border border-slate-700 bg-slate-800">
@@ -183,7 +184,7 @@ const AdminLoginScreen = () => {
                     className={`w-full rounded-lg border bg-slate-800 py-3 pl-10 pr-4 text-white placeholder-slate-500 transition-all focus:border-transparent focus:outline-none focus:ring-2 focus:ring-yellow-400 ${
                       fieldErrors.email ? 'border-red-500' : 'border-slate-700'
                     }`}
-                    placeholder="admin@rapitaxi.com"
+                    placeholder="usuario@ejemplo.com"
                     maxLength="100"
                     disabled={isLoading}
                   />
@@ -234,7 +235,7 @@ const AdminLoginScreen = () => {
                   />
                   Recordarme
                 </label>
-                <span className="text-xs text-slate-500 sm:text-right">¿Problemas para ingresar? Contacta al administrador.</span>
+                <Link to="/olvide-contrasena" className="text-xs font-semibold text-slate-400 hover:text-yellow-400 sm:text-right">¿Olvidaste tu contraseña?</Link>
               </div>
 
               <button
@@ -262,16 +263,7 @@ const AdminLoginScreen = () => {
 
             <div className="mt-6 flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-800/50 p-3">
               <ShieldCheck className="h-5 w-5 flex-shrink-0 text-green-400" />
-              <div>
-                <p className="text-xs font-semibold text-slate-300">Autenticación segura</p>
-                <p className="text-[11px] text-slate-500">Protegido con encriptación SSL</p>
-              </div>
-            </div>
-
-            <div className="mt-6 border-t border-slate-800 pt-6">
-              <p className="text-center text-xs text-slate-500">
-                Acceso restringido. Este sistema es de uso exclusivo para personal autorizado. Todo acceso no autorizado será registrado.
-              </p>
+              <p className="text-xs font-semibold text-slate-300">Autenticación segura</p>
             </div>
           </div>
         </div>

@@ -177,6 +177,14 @@ const MisDocumentosScreen = () => {
 
                     <p className="mt-1 truncate text-sm text-slate-500">{doc.nombre_documento}</p>
 
+                    {doc.etiquetas_legibles?.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1" aria-label="También contiene">
+                        {doc.etiquetas_legibles.map((etiqueta) => (
+                          <span key={etiqueta} className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">{etiqueta}</span>
+                        ))}
+                      </div>
+                    )}
+
                     <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
                       {doc.numero_documento && <span>N.º {doc.numero_documento}</span>}
                       {doc.fecha_emision && <span>Emitido el {formatearFecha(doc.fecha_emision)}</span>}

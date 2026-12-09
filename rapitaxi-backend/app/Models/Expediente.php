@@ -50,6 +50,18 @@ class Expediente extends Model
         'otro' => ['etiqueta' => 'Otro documento', 'ambito' => self::AMBITO_SOCIO, 'vence' => false, 'obligatorio' => false],
     ];
 
+    public const ETIQUETAS_ADICIONALES = [
+        'deshabilitacion' => 'Resolución de deshabilitación',
+    ];
+
+    public static function etiquetasDisponibles(): array
+    {
+        return array_merge(
+            array_map(fn ($tipo) => $tipo['etiqueta'], array_diff_key(self::TIPOS, ['otro' => true])),
+            self::ETIQUETAS_ADICIONALES
+        );
+    }
+
     /** Con cuantos dias de anticipacion un documento pasa a "Por vencer". */
     public const DIAS_AVISO_VENCIMIENTO = 30;
 
@@ -64,19 +76,21 @@ class Expediente extends Model
         'nombre_documento',
         'tipo_documento',
         'tipo_expediente',
+        'etiquetas',
         'numero_documento',
         'fecha_emision',
         'fecha_vencimiento',
         'ruta_archivo',
     ];
 
-    protected $appends = ['tipo_etiqueta', 'estado_vigencia', 'dias_para_vencer'];
+    protected $appends = ['tipo_etiqueta', 'etiquetas_legibles', 'estado_vigencia', 'dias_para_vencer'];
 
     protected function casts(): array
     {
         return [
             'fecha_emision' => 'date:Y-m-d',
             'fecha_vencimiento' => 'date:Y-m-d',
+            'etiquetas' => 'array',
         ];
     }
 
@@ -134,6 +148,16 @@ class Expediente extends Model
     public function getTipoEtiquetaAttribute(): string
     {
         return self::TIPOS[$this->tipo_expediente]['etiqueta'] ?? 'Otro documento';
+    }
+
+    public function getEtiquetasLegiblesAttribute(): array
+    {
+        $disponibles = self::etiquetasDisponibles();
+
+        return array_values(array_map(
+            fn ($etiqueta) => $disponibles[$etiqueta] ?? $etiqueta,
+            $this->etiquetas ?? []
+        ));
     }
 
     public function getEstadoVigenciaAttribute(): string

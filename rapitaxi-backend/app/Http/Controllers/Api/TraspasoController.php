@@ -6,12 +6,17 @@ use App\Support\CadenaDeTraspasos;
 use App\Support\Calendario;
 use App\Http\Controllers\Controller;
 use App\Models\Expediente;
+use App\Models\Notificacion;
 use App\Models\Socio;
 use App\Models\Traspaso;
 use App\Models\Vehiculo;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use App\Rules\CedulaEcuatoriana;
+use App\Rules\NombreDePersona;
+use Throwable;
 
 /**
  * El historial de a quien pertenecio cada cupo.
@@ -32,7 +37,7 @@ class TraspasoController extends Controller
             return response()->json(['message' => 'Unidad no encontrada.'], 404);
         }
 
-        $traspasos = Traspaso::where('vehiculo_id', $vehiculo->id)
+        $traspasos = Traspaso::where($vehiculo->cupo_id ? 'cupo_id' : 'vehiculo_id', $vehiculo->cupo_id ?: $vehiculo->id)
             ->with([
                 'socioAnterior:id,nombre,cedula',
                 'socioNuevo:id,nombre,cedula',
@@ -53,6 +58,7 @@ class TraspasoController extends Controller
                 'id' => $vehiculo->id,
                 'numero_vehiculo' => $vehiculo->numero_vehiculo,
                 'placa' => $vehiculo->placa,
+                'identificador' => $vehiculo->identificador,
                 'socio_actual' => $vehiculo->socio,
             ],
             'traspasos' => $traspasos,
@@ -133,12 +139,13 @@ class TraspasoController extends Controller
 
         // La cadena se arma en memoria —los historicos nuevos mas los traspasos
         // reales que se conservan— y se valida entera antes de escribir nada.
-        $conservados = Traspaso::where('vehiculo_id', $vehiculo->id)
+        $conservados = Traspaso::where($vehiculo->cupo_id ? 'cupo_id' : 'vehiculo_id', $vehiculo->cupo_id ?: $vehiculo->id)
             ->where('es_historico', false)
             ->get();
 
         $propuestos = collect($filas)->map(fn (array $fila) => new Traspaso([
             'vehiculo_id' => $vehiculo->id,
+            'cupo_id' => $vehiculo->cupo_id,
             'socio_anterior_id' => $fila['socio_anterior_id'] ?? null,
             'socio_nuevo_id' => $fila['socio_nuevo_id'],
             'fecha_traspaso' => $fila['fecha_traspaso'],
@@ -162,7 +169,7 @@ class TraspasoController extends Controller
             // Se van los historicos anteriores, incluida la asignacion inicial
             // que el alta de la unidad escribio como punto de partida: cuando
             // llega la carpeta real, esa suposicion sobra.
-            Traspaso::where('vehiculo_id', $vehiculo->id)
+            Traspaso::where($vehiculo->cupo_id ? 'cupo_id' : 'vehiculo_id', $vehiculo->cupo_id ?: $vehiculo->id)
                 ->where('es_historico', true)
                 ->delete();
 
@@ -182,14 +189,21 @@ class TraspasoController extends Controller
             return response()->json(['message' => 'Unidad no encontrada.'], 404);
         }
 
-        $ultimo = Traspaso::where('vehiculo_id', $vehiculo->id)
+        $ultimo = Traspaso::where($vehiculo->cupo_id ? 'cupo_id' : 'vehiculo_id', $vehiculo->cupo_id ?: $vehiculo->id)
             ->orderByDesc('fecha_traspaso')
             ->orderByDesc('id')
             ->first();
 
         $validados = $request->validate([
+            'socio_nuevo' => 'nullable|array:nombre,cedula,correo,telefono,direccion',
+            'socio_nuevo.nombre' => [Rule::requiredIf($request->has('socio_nuevo')), 'string', new NombreDePersona],
+            'socio_nuevo.cedula' => [Rule::requiredIf($request->has('socio_nuevo')), 'digits:10', new CedulaEcuatoriana, Rule::unique('socios', 'cedula')->whereNull('deleted_at')],
+            'socio_nuevo.correo' => [Rule::requiredIf($request->has('socio_nuevo')), 'email', 'max:100'],
+            'socio_nuevo.telefono' => 'nullable|regex:/^0[0-9]{9}$/',
+            'socio_nuevo.direccion' => 'nullable|string|max:150',
             'socio_nuevo_id' => [
-                'required',
+                Rule::requiredIf(! $request->has('socio_nuevo')),
+                'nullable',
                 // Un historico no puede recibir un cupo hoy: existe solo para
                 // constar en cesiones pasadas. Si la persona volvio a la
                 // compañia, primero hay que devolverla a socio operativo.
@@ -212,10 +226,10 @@ class TraspasoController extends Controller
             // campo obligatorio a secas obligaria a inventar datos para avanzar.
             // Por eso se puede declarar que no hay acta, diciendo por que.
             'sin_acta' => 'sometimes|boolean',
-            'expediente_id' => [
-                Rule::requiredIf(! $request->boolean('sin_acta')),
-                'nullable',
-                Rule::exists('expedientes', 'id'),
+            'expediente_id' => ['nullable', Rule::exists('expedientes', 'id')],
+            'archivo_acta' => [
+                Rule::requiredIf(! $request->boolean('sin_acta') && ! $request->filled('expediente_id')),
+                'nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:5120',
             ],
             'observaciones' => [
                 Rule::requiredIf($request->boolean('sin_acta')),
@@ -225,43 +239,94 @@ class TraspasoController extends Controller
             'socio_nuevo_id.not_in' => 'Esa unidad ya pertenece a ese socio.',
             'fecha_traspaso.after_or_equal' => 'La fecha no puede ser anterior al último traspaso registrado.',
             'fecha_traspaso.before_or_equal' => 'La fecha del traspaso no puede ser futura.',
-            'expediente_id.required' => 'Adjunta el acta de cambio de socio, o marca que no está digitalizada.',
+            'archivo_acta.required' => 'Sube el acta de cambio de socio, selecciona una existente o marca que no está digitalizada.',
             'observaciones.required' => 'Si el traspaso no tiene acta, explica por qué queda sin respaldo.',
         ]);
+
+        if ($request->has('socio_nuevo') && $request->filled('socio_nuevo_id')) {
+            return response()->json(['message' => 'Elige un socio existente o registra uno nuevo, no ambos.'], 422);
+        }
+        if ($request->boolean('sin_acta') && ($request->hasFile('archivo_acta') || $request->filled('expediente_id'))) {
+            return response()->json(['message' => 'No marques sin acta cuando adjuntas un documento.'], 422);
+        }
+        if ($request->hasFile('archivo_acta') && $request->filled('expediente_id')) {
+            return response()->json(['message' => 'Adjunta un acta nueva o selecciona una existente, no ambas.'], 422);
+        }
 
         // La carta de cesion tiene que ser del socio que entrega o del que
         // recibe; si no, se estaria adjuntando el documento de otra persona.
         if (! empty($validados['expediente_id'])) {
             $expediente = Expediente::find($validados['expediente_id']);
-            $duenos = array_filter([$vehiculo->socio_id, (int) $validados['socio_nuevo_id']]);
+            $duenos = array_filter([$vehiculo->socio_id, (int) ($validados['socio_nuevo_id'] ?? 0)]);
 
-            if (! $expediente || ! in_array((int) $expediente->socio_id, $duenos, true)) {
+            if (! $expediente || ! in_array($expediente->tipo_expediente, ['cambio_socio', 'cesion'], true)
+                || ! in_array((int) $expediente->socio_id, $duenos, true)) {
                 return response()->json([
-                    'message' => 'El documento debe pertenecer al socio que entrega o al que recibe la unidad.',
+                    'message' => 'Selecciona un acta de cambio de socio o cesión del socio que entrega o recibe la unidad.',
                 ], 422);
             }
         }
 
-        $traspaso = DB::transaction(function () use ($request, $vehiculo, $validados) {
+        $rutaActa = null;
+        if ($request->hasFile('archivo_acta')) {
+            $rutaActa = $request->file('archivo_acta')->store('expedientes', 's3');
+            if (! $rutaActa) {
+                return response()->json(['message' => 'No se pudo guardar el acta. Intenta nuevamente.'], 500);
+            }
+        }
+
+        try {
+            $traspaso = DB::transaction(function () use ($request, $vehiculo, $validados, $rutaActa) {
+            $socioNuevoId = $validados['socio_nuevo_id'] ?? null;
+            if (isset($validados['socio_nuevo'])) {
+                $socio = Socio::create([
+                    ...$validados['socio_nuevo'],
+                    'estado' => 'Activo',
+                    'historico' => false,
+                ]);
+                $socioNuevoId = $socio->id;
+                Notificacion::create([
+                    'tipo' => 'info', 'titulo' => 'Socio registrado',
+                    'mensaje' => "Se registró el socio {$socio->nombre}.", 'leida' => false,
+                ]);
+            }
+
+            $expedienteId = $validados['expediente_id'] ?? null;
+            if ($rutaActa) {
+                $expedienteId = Expediente::create([
+                    'socio_id' => $socioNuevoId,
+                    'nombre_documento' => 'Acta de cambio de socio - Unidad ' . $vehiculo->numero_vehiculo,
+                    'tipo_documento' => strtolower($request->file('archivo_acta')->extension()),
+                    'tipo_expediente' => 'cambio_socio',
+                    'fecha_emision' => $validados['fecha_traspaso'],
+                    'ruta_archivo' => $rutaActa,
+                ])->id;
+            }
             $traspaso = Traspaso::create([
                 'vehiculo_id' => $vehiculo->id,
+                'cupo_id' => $vehiculo->cupo_id,
                 'socio_anterior_id' => $vehiculo->socio_id,
-                'socio_nuevo_id' => $validados['socio_nuevo_id'],
+                'socio_nuevo_id' => $socioNuevoId,
                 'fecha_traspaso' => $validados['fecha_traspaso'],
                 'numero_resolucion' => $validados['numero_resolucion'] ?? null,
                 'observaciones' => $validados['observaciones'] ?? null,
-                'expediente_id' => $validados['expediente_id'] ?? null,
+                'expediente_id' => $expedienteId,
                 'registrado_por' => $request->user()?->id,
             ]);
 
             // El cupo cambia de manos en la misma transaccion: si una de las dos
             // escrituras fallara, quedaria un historial que no coincide con el
             // dueño de la unidad.
-            $vehiculo->socio_id = $validados['socio_nuevo_id'];
+            $vehiculo->socio_id = $socioNuevoId;
             $vehiculo->save();
+            $vehiculo->cupo?->update(['socio_id' => $socioNuevoId]);
 
             return $traspaso;
-        });
+            });
+        } catch (Throwable $error) {
+            if ($rutaActa) Storage::disk('s3')->delete($rutaActa);
+            throw $error;
+        }
 
         $traspaso->load(['socioAnterior:id,nombre,cedula', 'socioNuevo:id,nombre,cedula']);
 
@@ -283,7 +348,8 @@ class TraspasoController extends Controller
         $traspasos = Traspaso::where('socio_nuevo_id', $socio->id)
             ->orWhere('socio_anterior_id', $socio->id)
             ->with([
-                'vehiculo:id,numero_vehiculo,placa',
+                'vehiculo:id,numero_vehiculo,placa,ramv',
+                'cupo:id,numero',
                 'socioAnterior:id,nombre',
                 'socioNuevo:id,nombre',
             ])
@@ -294,7 +360,7 @@ class TraspasoController extends Controller
                 'id' => $t->id,
                 'fecha_traspaso' => $t->fecha_traspaso?->toDateString(),
                 'numero_resolucion' => $t->numero_resolucion,
-                'unidad' => $t->vehiculo,
+                'unidad' => $t->vehiculo ?: ($t->cupo ? ['numero_vehiculo' => $t->cupo->numero, 'placa' => null, 'ramv' => null] : null),
                 'direccion' => $t->socio_nuevo_id === $socio->id ? 'Recibió' : 'Entregó',
                 'contraparte' => $t->socio_nuevo_id === $socio->id
                     ? $t->socioAnterior?->nombre

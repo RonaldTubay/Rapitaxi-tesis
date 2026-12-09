@@ -76,6 +76,11 @@ class Socio extends Model
         return $this->hasMany(Vehiculo::class);
     }
 
+    public function cupos()
+    {
+        return $this->hasMany(Cupo::class);
+    }
+
     public function user()
     {
         return $this->belongsTo(User::class);
@@ -125,7 +130,7 @@ class Socio extends Model
         // Acceso como propiedad (sin parentesis): usa la relacion precargada si
         // existe, o la carga una sola vez y la cachea. Evita una query nueva
         // cada vez que se llama, que es lo que hacia $this->vehiculos()->first().
-        return $this->vehiculos->first()?->numero_vehiculo ?? null;
+        return $this->vehiculos->first()?->numero_vehiculo ?? $this->cupos->first()?->numero;
     }
 
     public function getPlacaAttribute()

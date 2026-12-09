@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, Outlet, Link, useLocation } from 'react-router-dom';
-import { CarFront, FileText, LogOut, UserCircle, Receipt, AlertTriangle } from 'lucide-react';
+import { CarFront, FileText, LogOut, UserCircle, Receipt, AlertTriangle, Sun, Moon } from 'lucide-react';
 import { useAuth } from '../features/auth/AuthContext';
 import { apiClient } from '../lib/apiClient';
+import { getTheme, setTheme } from '../utils/theme';
 
 const TABS = [
   { path: '/portal/perfil', label: 'Mi Perfil', icon: UserCircle },
@@ -19,6 +20,15 @@ const SocioPortalLayout = () => {
   const location = useLocation();
   const { user, logout } = useAuth();
   const [unidadesEnAlerta, setUnidadesEnAlerta] = useState([]);
+  const [isDark, setIsDark] = useState(() => getTheme() === 'dark');
+
+  useEffect(() => {
+    const handleThemeChanged = (event) => setIsDark(event.detail.theme === 'dark');
+    window.addEventListener('theme-changed', handleThemeChanged);
+    return () => window.removeEventListener('theme-changed', handleThemeChanged);
+  }, []);
+
+  const toggleTheme = () => setTheme(isDark ? 'light' : 'dark');
 
   // El aviso de mantenimiento vive en el layout para que el socio lo vea
   // en cualquier pantalla del portal, no solo si entra a Mis Unidades.
@@ -45,16 +55,25 @@ const SocioPortalLayout = () => {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
-      <header className="bg-slate-900 text-white">
+      <header className="bg-[#FFCC00] text-slate-900 shadow-sm">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center">
-            <CarFront className="w-7 h-7 mr-2 text-yellow-400" />
+            <CarFront className="w-7 h-7 mr-2" />
             <span className="font-extrabold tracking-tight">RAPITAXI</span>
-            <span className="ml-2 text-xs text-slate-400 hidden sm:inline">Portal del Socio</span>
+            <span className="ml-2 text-xs text-slate-700 hidden sm:inline">Portal del Socio</span>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 sm:gap-4">
             <span className="text-sm font-semibold hidden sm:inline">{user?.name}</span>
-            <button onClick={handleLogout} className="flex items-center text-sm font-bold text-slate-300 hover:text-white transition-colors">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+              aria-label={isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-900 text-yellow-400 shadow-md transition-transform hover:scale-105 active:scale-95"
+            >
+              {isDark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+            </button>
+            <button onClick={handleLogout} className="flex items-center text-sm font-bold text-slate-800 hover:text-slate-900 transition-colors">
               <LogOut className="w-4 h-4 mr-1.5" /> Salir
             </button>
           </div>
@@ -71,7 +90,7 @@ const SocioPortalLayout = () => {
                 key={tab.path}
                 to={tab.path}
                 className={`flex items-center whitespace-nowrap px-3 sm:px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-colors ${
-                  isActive ? 'border-yellow-400 text-yellow-400' : 'border-transparent text-slate-300 hover:text-white'
+                  isActive ? 'rounded-t-xl border-yellow-400 bg-slate-900 text-yellow-400' : 'border-transparent text-slate-800 hover:bg-yellow-500/70'
                 }`}
               >
                 <tab.icon className="w-4 h-4 mr-1.5 sm:mr-2 flex-shrink-0" /> {tab.label}
@@ -96,7 +115,7 @@ const SocioPortalLayout = () => {
             <AlertTriangle className={`w-5 h-5 flex-shrink-0 ${hayVencidas ? 'text-red-500' : 'text-amber-500'}`} />
             <p className={`text-sm font-semibold ${hayVencidas ? 'text-red-800' : 'text-amber-800'}`}>
               {unidadesEnAlerta.length === 1
-                ? `Tu unidad ${unidadesEnAlerta[0].numero_vehiculo} (${unidadesEnAlerta[0].placa}) necesita mantenimiento.`
+                ? `Tu unidad ${unidadesEnAlerta[0].numero_vehiculo} (${unidadesEnAlerta[0].identificador ?? unidadesEnAlerta[0].placa}) necesita mantenimiento.`
                 : `${unidadesEnAlerta.length} de tus unidades necesitan mantenimiento: ${unidadesEnAlerta.map((u) => u.numero_vehiculo).join(', ')}.`}
             </p>
             <Link

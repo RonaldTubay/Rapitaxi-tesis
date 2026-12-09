@@ -3,7 +3,9 @@
 use App\Http\Controllers\Api\AportacionController;
 use App\Http\Controllers\Api\AuditoriaController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\RecuperarContrasenaController;
 use App\Http\Controllers\Api\ConfiguracionMantenimientoController;
+use App\Http\Controllers\Api\CupoController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\EmpresaController;
 use App\Http\Controllers\Api\ExpedienteController;
@@ -24,6 +26,12 @@ use Illuminate\Support\Facades\Route;
 // para dificultar la fuerza bruta sobre credenciales.
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
 
+// Recuperacion de contrasena: publica por definicion, porque quien la usa no
+// puede entrar. El limite es mas estrecho que el del login, porque cada
+// solicitud manda un correo.
+Route::post('/password/olvide', [RecuperarContrasenaController::class, 'solicitar'])->middleware('throttle:recuperar');
+Route::post('/password/restablecer', [RecuperarContrasenaController::class, 'restablecer'])->middleware('throttle:recuperar');
+
 Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function () {
     // Estas dos son validas para cualquier usuario autenticado (admin, operador o socio).
     Route::get('/user', [AuthController::class, 'user']);
@@ -41,6 +49,10 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
         Route::get('socios/eliminados', [SocioController::class, 'eliminados']);
         Route::put('socios/{id}/restaurar', [SocioController::class, 'restaurar']);
         Route::apiResource('socios', SocioController::class);
+        Route::get('cupos', [CupoController::class, 'index']);
+        Route::post('cupos', [CupoController::class, 'store']);
+        Route::get('cupos/{cupo}/traspasos', [CupoController::class, 'historial']);
+        Route::post('cupos/{cupo}/traspasos', [CupoController::class, 'traspasar']);
         Route::apiResource('aportaciones', AportacionController::class)->only(['index', 'store', 'destroy']);
         Route::put('aportaciones/{id}/aprobar', [AportacionController::class, 'aprobar']);
         Route::put('aportaciones/{id}/rechazar', [AportacionController::class, 'rechazar']);
@@ -49,7 +61,7 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
         // un {expediente} y terminan en el metodo equivocado.
         Route::get('expedientes/catalogo', [ExpedienteController::class, 'catalogo']);
         Route::get('expedientes/resumen', [ExpedienteController::class, 'resumen']);
-        Route::apiResource('expedientes', ExpedienteController::class)->only(['index', 'store', 'destroy']);
+        Route::apiResource('expedientes', ExpedienteController::class)->only(['index', 'store', 'update', 'destroy']);
         Route::get('expedientes/{id}/download', [ExpedienteController::class, 'download']);
         Route::apiResource('vehiculos', VehiculoController::class);
 
@@ -80,7 +92,9 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
         // entera: solo el admin, y queda en la auditoria.
         Route::put('vehiculos/{vehiculo}/historial', [TraspasoController::class, 'reemplazarHistorial']);
 
+        Route::get('usuarios/candidatos-administrador', [UsuarioController::class, 'candidatosAdministrador']);
         Route::apiResource('usuarios', UsuarioController::class)->only(['index', 'store', 'update', 'destroy']);
+        Route::put('usuarios/{usuario}/administrador', [UsuarioController::class, 'transferirAdministracion']);
         Route::post('socios/{socio}/cuenta', [SocioCuentaController::class, 'store']);
         Route::put('socios/{socio}/cuenta/estado', [SocioCuentaController::class, 'actualizarEstado']);
 
@@ -106,5 +120,6 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
         Route::get('mis-documentos', [SocioPortalController::class, 'misDocumentos']);
         Route::get('mis-documentos/{expediente}/descargar', [SocioPortalController::class, 'descargarMiDocumento']);
         Route::post('mis-unidades/{vehiculo}/mantenimientos', [SocioPortalController::class, 'registrarMantenimiento']);
+        Route::put('mis-unidades/{vehiculo}/mantenimientos/{mantenimiento}', [SocioPortalController::class, 'actualizarMantenimiento']);
     });
 });

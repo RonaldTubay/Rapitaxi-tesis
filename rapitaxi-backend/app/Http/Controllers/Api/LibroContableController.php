@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\LibroContable;
 use Illuminate\Http\Request;
 use App\Services\ArchivoPrivado;
+use Throwable;
 
 class LibroContableController extends Controller
 {
@@ -21,9 +22,21 @@ class LibroContableController extends Controller
             'mes_anio' => 'required|string|max:30',
             'documento' => 'required|file|mimes:pdf|max:10240', // Solo PDF, hasta 10MB
             'descripcion' => 'nullable|string|max:500'
+        ], [
+            'documento.required' => 'Selecciona un archivo PDF.',
+            'documento.mimes' => 'El libro contable debe ser un PDF.',
+            'documento.max' => 'El PDF no puede superar 10 MB.',
         ]);
 
-        $ruta = $request->file('documento')->store('libros_contables', 's3');
+        try {
+            $ruta = $request->file('documento')->store('libros_contables', 's3');
+        } catch (Throwable $error) {
+            report($error);
+            return response()->json(['message' => 'No se pudo guardar el PDF en el almacenamiento. Intenta nuevamente.'], 503);
+        }
+        if (! $ruta) {
+            return response()->json(['message' => 'No se pudo guardar el PDF en el almacenamiento. Intenta nuevamente.'], 503);
+        }
 
         $libro = LibroContable::create([
             'titulo' => $request->titulo,

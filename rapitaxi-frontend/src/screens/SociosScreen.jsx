@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect } from 'react';
+import { useCallback, useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, Search, Edit, Trash2, Loader2, AlertCircle, X, Save, KeyRound, UserCheck, UserX, UserSearch, RotateCcw, Archive } from 'lucide-react';
 import { API_URL } from '../apiConfig';
@@ -21,6 +21,7 @@ const SociosScreen = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const solicitudSocios = useRef(0);
 
   // El servidor pagina y ordena: esta tabla crece con cada socio nuevo, y
   // ordenar en el navegador solo reacomodaria la pagina visible.
@@ -63,6 +64,12 @@ const SociosScreen = () => {
   const [cuentaError, setCuentaError] = useState('');
   const [isCuentaSubmitting, setIsCuentaSubmitting] = useState(false);
 
+  // Recuperacion asistida por el administrador cuando el socio no puede usar el correo.
+  const [contrasenaSocio, setContrasenaSocio] = useState(null);
+  const [contrasenaForm, setContrasenaForm] = useState({ password: '', password_confirmation: '' });
+  const [contrasenaError, setContrasenaError] = useState('');
+  const [isContrasenaSubmitting, setIsContrasenaSubmitting] = useState(false);
+
   // Buscador dedicado para localizar al socio antes de crearle la cuenta
   const [isBuscadorOpen, setIsBuscadorOpen] = useState(false);
   const [buscadorQuery, setBuscadorQuery] = useState('');
@@ -73,14 +80,14 @@ const SociosScreen = () => {
   // ==========================================
   // FUNCIONES DE API
   // ==========================================
-  const fetchSocios = useCallback(async (query = '', eliminados = verEliminados) => {
+  const fetchSocios = useCallback(async (query, eliminados, solicitud) => {
     setIsLoading(true);
     setError('');
     try {
-      const token = localStorage.getItem('auth_token');
-      const base = eliminados ? `${API_URL}/socios/eliminados` : `${API_URL}/socios`;
+      const base = eliminados ? '/socios/eliminados' : '/socios';
 
       const params = new URLSearchParams({
+        tabla: '1',
         page: String(pagina),
         per_page: String(porPagina),
         sort: orden.campo,
@@ -88,41 +95,37 @@ const SociosScreen = () => {
       });
       if (query.trim()) params.set('search', query.trim());
 
-      const response = await fetch(`${base}?${params}`, {
-        method: 'GET',
-        headers: {
-          'Accept': 'application/json',
-          'Authorization': `Bearer ${token}`
-        }
-      });
-      if (response.ok) {
-        const { data, ...paginacion } = await response.json();
-        setSocios(data);
-        setMeta(paginacion);
-      } else {
-        setError('Error al cargar los socios.');
+      const { data, ...paginacion } = await apiClient.get(`${base}?${params}`, { cacheMs: 10_000 });
+      if (solicitud !== solicitudSocios.current) return;
+      setSocios(data);
+      setMeta(paginacion);
+    } catch (err) {
+      if (solicitud === solicitudSocios.current) {
+        setError(err instanceof ApiError ? err.message : 'Error de conexión con el servidor.');
       }
-    } catch {
-      setError('Error de conexión con el servidor.');
     } finally {
-      setIsLoading(false);
+      if (solicitud === solicitudSocios.current) setIsLoading(false);
     }
-  }, [verEliminados, pagina, porPagina, orden]);
+  }, [pagina, porPagina, orden]);
 
   useEffect(() => {
+    const solicitud = ++solicitudSocios.current;
     const delayDebounceFn = setTimeout(() => {
-      fetchSocios(searchTerm, verEliminados);
+      fetchSocios(searchTerm, verEliminados, solicitud);
     }, searchTerm ? 500 : 0);
-    return () => clearTimeout(delayDebounceFn);
+    return () => {
+      clearTimeout(delayDebounceFn);
+      solicitudSocios.current = solicitud + 1;
+    };
   }, [fetchSocios, searchTerm, verEliminados]);
 
   // Quedarse en la pagina 7 despues de buscar algo que solo tiene dos
   // resultados mostraria una tabla vacia sin explicacion, asi que todo lo que
   // cambia el conjunto de filas vuelve al principio.
-  const handleOrdenar = (nuevo) => { setOrden(nuevo); setPagina(1); };
-  const handleTamano = (n) => { setPorPagina(n); setPagina(1); };
-  const handleBuscar = (valor) => { setSearchTerm(valor); setPagina(1); };
-  const handleVerEliminados = () => { setVerEliminados((v) => !v); setPagina(1); };
+  const handleOrdenar = (nuevo) => { setIsLoading(true); setOrden(nuevo); setPagina(1); };
+  const handleTamano = (n) => { setIsLoading(true); setPorPagina(n); setPagina(1); };
+  const handleBuscar = (valor) => { setIsLoading(true); setSearchTerm(valor); setPagina(1); };
+  const handleVerEliminados = () => { setIsLoading(true); setVerEliminados((v) => !v); setPagina(1); };
 
   const handleRestaurar = async (socio) => {
     if (!(await confirmDialog(`¿Reactivar a ${socio.nombre} con todo su historial?`))) return;
@@ -249,6 +252,7 @@ const SociosScreen = () => {
       const data = await response.json();
 
       if (response.ok) {
+        apiClient.invalidateCache();
         if (isEditing) {
           setSocios(socios.map(s => s.id === editingId ? data.socio : s));
           showSuccessToast('Socio actualizado exitosamente.');
@@ -337,6 +341,41 @@ const SociosScreen = () => {
       showSuccessToast(activar ? 'Cuenta activada exitosamente.' : 'Cuenta desactivada exitosamente.');
     } catch (err) {
       showErrorToast(err instanceof ApiError ? err.message : 'Error de conexión.');
+    }
+  };
+
+  const openContrasenaModal = (socio) => {
+    setContrasenaSocio(socio);
+    setContrasenaForm({ password: '', password_confirmation: '' });
+    setContrasenaError('');
+  };
+
+  const closeContrasenaModal = () => {
+    setContrasenaSocio(null);
+    setContrasenaForm({ password: '', password_confirmation: '' });
+    setContrasenaError('');
+  };
+
+  const handleRestablecerContrasena = async (e) => {
+    e.preventDefault();
+    if (contrasenaForm.password !== contrasenaForm.password_confirmation) {
+      setContrasenaError('Las contraseñas no coinciden.');
+      return;
+    }
+
+    setIsContrasenaSubmitting(true);
+    setContrasenaError('');
+    try {
+      await apiClient.put(`/socios/${contrasenaSocio.id}/cuenta/contrasena`, contrasenaForm);
+      closeContrasenaModal();
+      showSuccessToast('Contraseña actualizada. Se cerraron las sesiones anteriores del socio.');
+    } catch (err) {
+      const message = err instanceof ApiError
+        ? Object.values(err.data?.errors || {})[0]?.[0] || err.message
+        : 'Error de conexión.';
+      setContrasenaError(message);
+    } finally {
+      setIsContrasenaSubmitting(false);
     }
   };
 
@@ -432,6 +471,11 @@ const SociosScreen = () => {
 
       {/* Tabla Principal */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+        {isLoading && socios.length > 0 && (
+          <div role="status" className="border-b border-amber-100 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-800">
+            Actualizando socios...
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left border-collapse">
             <thead>
@@ -446,8 +490,8 @@ const SociosScreen = () => {
                 <th className="p-4 text-center">Acciones</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700 text-sm">
-              {isLoading ? (
+            <tbody className={`divide-y divide-slate-100 text-slate-700 text-sm ${isLoading && socios.length > 0 ? 'pointer-events-none opacity-60' : ''}`}>
+              {isLoading && socios.length === 0 ? (
                 <tr>
                   <td colSpan="8" className="p-8 text-center text-slate-500"><Loader2 className="w-8 h-8 animate-spin mx-auto mb-2 text-yellow-500" />Buscando...</td>
                 </tr>
@@ -508,15 +552,25 @@ const SociosScreen = () => {
                           <button onClick={() => openEditModal(socio)} title="Editar" className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"><Edit className="w-4 h-4" /></button>
                           {puedeGestionarCuentas && (
                             socio.user_id ? (
-                              <button
-                                onClick={() => handleToggleCuenta(socio)}
-                                title={socio.cuenta_activa ? 'Dar de baja la cuenta' : 'Reactivar la cuenta'}
-                                className={`p-2 rounded-lg transition-colors ${
-                                  socio.cuenta_activa ? 'text-slate-400 hover:text-amber-600 hover:bg-amber-50' : 'text-slate-400 hover:text-green-600 hover:bg-green-50'
-                                }`}
-                              >
-                                {socio.cuenta_activa ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
-                              </button>
+                              <>
+                                <button
+                                  onClick={() => openContrasenaModal(socio)}
+                                  title="Restablecer contraseña del socio"
+                                  aria-label={`Restablecer contraseña de ${socio.nombre}`}
+                                  className="flex items-center gap-1 rounded-lg p-2 text-xs font-semibold text-slate-500 transition-colors hover:bg-purple-50 hover:text-purple-600"
+                                >
+                                  <KeyRound className="w-4 h-4" /> Restablecer contraseña
+                                </button>
+                                <button
+                                  onClick={() => handleToggleCuenta(socio)}
+                                  title={socio.cuenta_activa ? 'Dar de baja la cuenta' : 'Reactivar la cuenta'}
+                                  className={`p-2 rounded-lg transition-colors ${
+                                    socio.cuenta_activa ? 'text-slate-400 hover:text-amber-600 hover:bg-amber-50' : 'text-slate-400 hover:text-green-600 hover:bg-green-50'
+                                  }`}
+                                >
+                                  {socio.cuenta_activa ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
+                                </button>
+                              </>
                             ) : (
                               <button onClick={() => openCuentaModal(socio)} title="Crear cuenta de acceso" className="p-2 text-slate-400 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition-colors">
                                 <KeyRound className="w-4 h-4" />
@@ -738,6 +792,61 @@ const SociosScreen = () => {
                   ${isCuentaSubmitting ? 'bg-slate-200 text-slate-500 cursor-not-allowed' : 'bg-[#FFCC00] text-slate-900 hover:bg-yellow-500'}`}
               >
                 {isCuentaSubmitting ? <><Loader2 className="w-5 h-5 mr-2 animate-spin" /> Creando...</> : <><KeyRound className="w-5 h-5 mr-2" /> Crear Cuenta</>}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PARA RESTABLECER LA CONTRASEÑA DE UN SOCIO CON CUENTA */}
+      {contrasenaSocio && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:items-center bg-slate-900/50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-restablecer-contrasena">
+            <div className="flex justify-between items-start p-4 pb-2 sm:p-6 sm:pb-2">
+              <div>
+                <h3 id="titulo-restablecer-contrasena" className="text-xl font-bold text-slate-900">Restablecer contraseña</h3>
+                <p className="text-slate-500 mt-1 text-sm">Asigna una contraseña nueva a {contrasenaSocio.nombre}.</p>
+              </div>
+              <button type="button" onClick={closeContrasenaModal} disabled={isContrasenaSubmitting} aria-label="Cerrar" className="text-slate-400 hover:text-slate-600 transition-colors p-1 disabled:opacity-50"><X className="w-6 h-6" /></button>
+            </div>
+
+            <form onSubmit={handleRestablecerContrasena} className="p-4 pt-4 sm:p-6 sm:pt-4 space-y-4">
+              {!contrasenaSocio.cuenta_activa && (
+                <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">La cuenta está dada de baja. Deberás reactivarla para que el socio pueda ingresar.</p>
+              )}
+              {contrasenaError && (
+                <div role="alert" className="bg-red-50 text-red-600 p-3 rounded-lg text-sm flex items-center"><AlertCircle className="w-4 h-4 mr-2" />{contrasenaError}</div>
+              )}
+
+              <div>
+                <label htmlFor="nueva-contrasena-socio" className="block text-sm font-semibold text-slate-800 mb-1">Nueva contraseña</label>
+                <input
+                  id="nueva-contrasena-socio" type="password" autoComplete="new-password" required minLength="8" maxLength="100"
+                  value={contrasenaForm.password}
+                  onChange={(e) => setContrasenaForm({ ...contrasenaForm, password: e.target.value })}
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-yellow-400 text-slate-700"
+                />
+                <p className="text-xs text-slate-500 mt-1">Mínimo 8 caracteres, con letras y números.</p>
+              </div>
+
+              <div>
+                <label htmlFor="confirmar-contrasena-socio" className="block text-sm font-semibold text-slate-800 mb-1">Confirmar contraseña</label>
+                <input
+                  id="confirmar-contrasena-socio" type="password" autoComplete="new-password" required minLength="8" maxLength="100"
+                  value={contrasenaForm.password_confirmation}
+                  onChange={(e) => setContrasenaForm({ ...contrasenaForm, password_confirmation: e.target.value })}
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-yellow-400 text-slate-700"
+                />
+              </div>
+
+              <p className="text-sm text-slate-600">Al guardar, se cerrarán las sesiones abiertas del socio.</p>
+              <button
+                type="submit" disabled={isContrasenaSubmitting}
+                className={`w-full py-3 rounded-xl font-bold flex items-center justify-center transition-colors shadow-md ${
+                  isContrasenaSubmitting ? 'bg-slate-200 text-slate-500 cursor-not-allowed' : 'bg-[#FFCC00] text-slate-900 hover:bg-yellow-500'
+                }`}
+              >
+                {isContrasenaSubmitting ? <><Loader2 className="w-5 h-5 mr-2 animate-spin" /> Guardando...</> : <><KeyRound className="w-5 h-5 mr-2" /> Guardar contraseña</>}
               </button>
             </form>
           </div>

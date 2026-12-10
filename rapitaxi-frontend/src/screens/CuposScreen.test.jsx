@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import CuposScreen from './CuposScreen';
 import { apiClient } from '../lib/apiClient';
@@ -31,4 +31,25 @@ it('registra un cupo para un socio sin pedir datos de vehículo', async () => {
     numero: '012-44', socio_id: '4', fecha_asignacion: '',
   }));
   expect(container.querySelector('input[name="placa"]')).toBeNull();
+});
+
+it('agrupa las búsquedas rápidas en una sola consulta', async () => {
+  vi.useFakeTimers();
+  try {
+    render(<MemoryRouter><CuposScreen /></MemoryRouter>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const consultas = () => apiClient.get.mock.calls.filter(([path]) => path.startsWith('/cupos?'));
+    expect(consultas()).toHaveLength(1);
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Buscar cupo o socio' }), { target: { value: '01' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Buscar cupo o socio' }), { target: { value: '012' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(399); });
+    expect(consultas()).toHaveLength(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(consultas()).toHaveLength(2);
+    expect(consultas()[1][0]).toContain('search=012');
+  } finally {
+    vi.useRealTimers();
+  }
 });

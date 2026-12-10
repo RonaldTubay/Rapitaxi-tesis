@@ -68,7 +68,7 @@ const UsuariosScreen = () => {
         sort: orden.campo,
         dir: orden.direccion,
       });
-      const { data, ...paginacion } = await apiClient.get(`/usuarios?${params}`);
+      const { data, ...paginacion } = await apiClient.get(`/usuarios?${params}`, { cacheMs: 10_000 });
       setUsuarios(data);
       setMeta(paginacion);
     } catch (err) {

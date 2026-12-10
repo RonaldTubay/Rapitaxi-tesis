@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Notificacion;
 use App\Models\Socio;
+use App\Support\Calendario;
 use App\Rules\CedulaEcuatoriana;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -79,13 +80,52 @@ class SocioController extends Controller
 
         $this->ordenar($query, $request, self::COLUMNAS_ORDENABLES, 'id');
 
+        $hoy = Calendario::hoy();
+
+        // La tabla de Socios solo necesita la ficha editable, los numeros de
+        // cupo y dos estados. Los subselects EXISTS aprovechan los indices de
+        // usuario y aportaciones; evitan traer usuarios, pagos y vehiculos
+        // completos para cada pagina. La respuesta habitual se conserva para
+        // clientes anteriores que no manden ?tabla=1.
+        if ($request->boolean('tabla')) {
+            $tabla = $query->select([
+                'id', 'nombre', 'cedula', 'telefono', 'correo', 'direccion',
+                'estado', 'observaciones', 'user_id', 'historico',
+            ])->with('cupos:id,socio_id,numero')
+                ->withExists([
+                    'user as usuario_activo' => fn ($q) => $q->where('is_active', true),
+                    'aportaciones as pago_actual_aprobado' => fn ($q) => $q
+                        ->where('mes_pagado', $hoy->month)
+                        ->where('anio_pagado', $hoy->year)
+                        ->where('estado', 'Aprobado'),
+                ])
+                ->paginate($this->porPagina($request));
+
+            $tabla->through(fn (Socio $socio) => [
+                'id' => $socio->id,
+                'nombre' => $socio->nombre,
+                'cedula' => $socio->cedula,
+                'telefono' => $socio->telefono,
+                'correo' => $socio->correo,
+                'direccion' => $socio->direccion,
+                'estado' => $socio->estado,
+                'observaciones' => $socio->observaciones,
+                'user_id' => $socio->user_id,
+                'cuenta_activa' => $socio->user_id ? (bool) $socio->usuario_activo : null,
+                'estado_pago_actual' => $socio->historico ? 'No aplica' : ($socio->pago_actual_aprobado ? 'Al día' : 'En mora'),
+                'cupos' => $socio->cupos->map(fn ($cupo) => ['id' => $cupo->id, 'numero' => $cupo->numero]),
+            ]);
+
+            return response()->json($tabla, 200);
+        }
+
         $socios = $query->with([
             'vehiculos',
             'cupos',
             'user',
             'aportaciones' => fn ($q) => $q
-                ->where('mes_pagado', now()->month)
-                ->where('anio_pagado', now()->year),
+                ->where('mes_pagado', $hoy->month)
+                ->where('anio_pagado', $hoy->year),
         ])->paginate($this->porPagina($request));
 
         $socios->getCollection()->each->append(Socio::ATRIBUTOS_CALCULADOS);

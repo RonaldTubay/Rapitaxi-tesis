@@ -8,6 +8,7 @@ import TraspasoDeCupo from '../components/TraspasoDeCupo';
 import HistorialDelCupo from '../components/HistorialDelCupo';
 import { useAuth } from '../features/auth/AuthContext';
 import { showErrorToast, showSuccessToast } from '../utils/feedback';
+import { apiClient } from '../lib/apiClient';
 import { confirmDialog } from '../utils/confirmDialog';
 import { formatPlate, formatUnitNumber, limitText, onlyDigits } from '../utils/inputFormatters';
 import { hoyLocal } from '../utils/fechas';
@@ -54,9 +55,11 @@ const VehiculosScreen = () => {
   const [socios, setSocios] = useState([]); // Para el selector
   const [cupos, setCupos] = useState([]);
   const cupoDeEnlaceAbierto = useRef(false);
+  const solicitudVehiculos = useRef(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [searchDebounced, setSearchDebounced] = useState('');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -92,53 +95,69 @@ const VehiculosScreen = () => {
   const [meta, setMeta] = useState(null);
   const [orden, setOrden] = useState({ campo: 'id', direccion: 'desc' });
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (sigueVigente = () => true) => {
+    const solicitud = ++solicitudVehiculos.current;
     setIsLoading(true);
+    setError('');
     try {
-      const token = localStorage.getItem('auth_token');
-      const headers = { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' };
-
       const params = new URLSearchParams({
         page: String(pagina),
         per_page: String(porPagina),
         sort: orden.campo,
         dir: orden.direccion,
       });
+      if (searchDebounced.trim()) params.set('search', searchDebounced.trim());
 
-      const [resVehiculos, resSocios, resCupos] = await Promise.all([
-        fetch(`${API_URL}/vehiculos?${params}`, { headers }),
-        fetch(`${API_URL}/socios?select=1`, { headers }),
-        fetch(`${API_URL}/cupos?select=1`, { headers }),
+      const { data, ...paginacion } = await apiClient.get(`/vehiculos?${params}`, { cacheMs: 10_000 });
+      if (solicitud !== solicitudVehiculos.current || !sigueVigente()) return;
+      setVehiculos(data);
+      setMeta(paginacion);
+    } catch {
+      if (solicitud === solicitudVehiculos.current && sigueVigente()) setError('Error de conexión.');
+    } finally {
+      if (solicitud === solicitudVehiculos.current && sigueVigente()) setIsLoading(false);
+    }
+  }, [pagina, porPagina, orden, searchDebounced]);
+
+  // Los selectores no dependen de la pagina ni del orden de la tabla.
+  const fetchCatalogos = useCallback(async () => {
+    try {
+      const [listaSocios, listaCupos] = await Promise.all([
+        apiClient.get('/socios?select=1', { cacheMs: 60_000 }),
+        apiClient.get('/cupos?select=1', { cacheMs: 60_000 }),
       ]);
-
-      if (resVehiculos.ok && resSocios.ok && resCupos.ok) {
-        const { data, ...paginacion } = await resVehiculos.json();
-        const listaCupos = await resCupos.json();
-        setVehiculos(data);
-        setMeta(paginacion);
-        setSocios(await resSocios.json());
-        setCupos(listaCupos);
-        const cupoId = new URLSearchParams(window.location.search).get('cupo_id');
-        if (cupoId && !cupoDeEnlaceAbierto.current) {
-          cupoDeEnlaceAbierto.current = true;
-          const elegido = listaCupos.find((c) => String(c.id) === cupoId && !c.vehiculo);
-          if (elegido) {
-            setFormData({ cupo_id: String(elegido.id), socio_id: String(elegido.socio_id), numero_vehiculo: elegido.numero,
-              placa: '', ramv: '', marca: '', tipo_vehiculo: TIPOS_VEHICULO[0], combustible: COMBUSTIBLES[0],
-              anio_fabricacion: '', fecha_ingreso: '', ...PAPELES_VACIOS });
-            setEditingId(null);
-            setFormError('');
-            setIsModalOpen(true);
-          }
+      setSocios(listaSocios);
+      setCupos(listaCupos);
+      const cupoId = new URLSearchParams(window.location.search).get('cupo_id');
+      if (cupoId && !cupoDeEnlaceAbierto.current) {
+        cupoDeEnlaceAbierto.current = true;
+        const elegido = listaCupos.find((c) => String(c.id) === cupoId && !c.vehiculo);
+        if (elegido) {
+          setFormData({ cupo_id: String(elegido.id), socio_id: String(elegido.socio_id), numero_vehiculo: elegido.numero,
+            placa: '', ramv: '', marca: '', tipo_vehiculo: TIPOS_VEHICULO[0], combustible: COMBUSTIBLES[0],
+            anio_fabricacion: '', fecha_ingreso: '', ...PAPELES_VACIOS });
+          setEditingId(null);
+          setFormError('');
+          setIsModalOpen(true);
         }
-      } else {
-        setError('Error al cargar la información.');
       }
-    } catch { setError('Error de conexión.'); }
-    finally { setIsLoading(false); }
-  }, [pagina, porPagina, orden]);
+    } catch { setError('Error al cargar los socios y cupos disponibles.'); }
+  }, []);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => {
+    const tarea = setTimeout(() => setSearchDebounced(searchTerm), searchTerm ? 400 : 0);
+    return () => clearTimeout(tarea);
+  }, [searchTerm]);
+  useEffect(() => {
+    let vigente = true;
+    fetchData(() => vigente);
+    return () => { vigente = false; };
+  }, [fetchData]);
+  useEffect(() => {
+    const tarea = setTimeout(fetchCatalogos, 0);
+    return () => clearTimeout(tarea);
+  }, [fetchCatalogos]);
+  const refrescarDespuesDeTraspaso = () => { fetchData(); fetchCatalogos(); };
 
   // Reordenar o cambiar el tamaño de pagina vuelve al principio.
   const handleOrdenar = (nuevo) => { setOrden(nuevo); setPagina(1); };
@@ -229,6 +248,7 @@ const VehiculosScreen = () => {
       const data = await response.json();
 
       if (response.ok) {
+        apiClient.invalidateCache();
         if (isEditing) {
           setVehiculos(vehiculos.map(v => v.id === editingId ? data.vehiculo : v));
           showSuccessToast('Vehiculo actualizado exitosamente.');
@@ -256,6 +276,7 @@ const VehiculosScreen = () => {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (response.ok) {
+        apiClient.invalidateCache();
         setVehiculos(vehiculos.filter(v => v.id !== id));
         setCupos((actuales) => actuales.map((cupo) => cupo.vehiculo?.id === id
           ? { ...cupo, vehiculo: null } : cupo));
@@ -263,14 +284,6 @@ const VehiculosScreen = () => {
       }
     } catch { showErrorToast('Error al eliminar.'); }
   };
-
-  const vehiculosFiltrados = vehiculos.filter(v => {
-    const term = searchTerm.toLowerCase();
-    return v.numero_vehiculo?.toLowerCase().includes(term) || 
-           v.placa?.toLowerCase().includes(term) ||
-           v.ramv?.toLowerCase().includes(term) ||
-           (v.socio?.nombre ?? '').toLowerCase().includes(term);
-  });
 
   return (
     <div className="p-4 sm:p-6 lg:p-10 relative">
@@ -283,7 +296,7 @@ const VehiculosScreen = () => {
           <div className="relative w-full sm:w-auto">
             <Search className="w-5 h-5 text-slate-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
             <input 
-              type="text" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}
+              type="text" value={searchTerm} onChange={(e) => { ++solicitudVehiculos.current; setIsLoading(true); setSearchTerm(e.target.value); setPagina(1); }}
               placeholder="Buscar unidad, placa o socio..." 
               className="w-full sm:w-72 pl-10 pr-4 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-yellow-400 bg-white"
             />
@@ -301,6 +314,11 @@ const VehiculosScreen = () => {
       )}
 
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+        {isLoading && vehiculos.length > 0 && (
+          <div role="status" className="border-b border-amber-100 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-800">
+            Actualizando vehículos...
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[700px] text-left border-collapse">
             <thead>
@@ -312,13 +330,13 @@ const VehiculosScreen = () => {
                 <th className="p-4 text-center">Acciones</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {isLoading ? (
+            <tbody className={`divide-y divide-slate-100 text-sm ${isLoading && vehiculos.length > 0 ? 'pointer-events-none opacity-60' : ''}`}>
+              {isLoading && vehiculos.length === 0 ? (
                 <tr><td colSpan="5" className="p-8 text-center text-slate-500"><Loader2 className="w-8 h-8 animate-spin mx-auto mb-2 text-yellow-500" />Buscando flota...</td></tr>
-              ) : vehiculosFiltrados.length === 0 ? (
+              ) : vehiculos.length === 0 ? (
                 <tr><td colSpan="5" className="p-8 text-center text-slate-500">No se encontraron vehículos.</td></tr>
               ) : (
-                vehiculosFiltrados.map((v) => (
+                vehiculos.map((v) => (
                   <tr key={v.id} className="hover:bg-slate-50 transition-colors">
                     <td className="p-4 font-bold text-slate-900 text-lg">{v.numero_vehiculo}</td>
                     <td className="p-4 font-mono font-bold text-slate-700 bg-yellow-50 rounded-lg inline-block mt-2 px-3 py-1 border border-yellow-200">{v.identificador ?? v.placa}</td>
@@ -503,7 +521,7 @@ const VehiculosScreen = () => {
           vehiculo={unidadEnTraspaso}
           socios={socios}
           onCerrar={() => setUnidadEnTraspaso(null)}
-          onTraspasoHecho={fetchData}
+          onTraspasoHecho={refrescarDespuesDeTraspaso}
         />
       )}
 
@@ -511,7 +529,7 @@ const VehiculosScreen = () => {
         <HistorialDelCupo
           vehiculo={unidadEnHistorial}
           onCerrar={() => setUnidadEnHistorial(null)}
-          onHistorialGuardado={fetchData}
+          onHistorialGuardado={refrescarDespuesDeTraspaso}
         />
       )}
     </div>

@@ -104,7 +104,7 @@ const AportacionesScreen = () => {
     const headers = { Accept: 'application/json', Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
 
     Promise.all([
-      fetch(`${API_URL}/socios?select=1`, { headers }).then((r) => (r.ok ? r.json() : [])),
+      apiClient.get('/socios?select=1', { cacheMs: 60_000 }),
       fetch(`${API_URL}/aportaciones?estado=Pendiente&per_page=1`, { headers }).then((r) => (r.ok ? r.json() : null)),
     ])
       .then(([listaSocios, pendientes]) => {

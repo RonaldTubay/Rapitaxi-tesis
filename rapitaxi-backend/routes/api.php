@@ -97,6 +97,7 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
         Route::put('usuarios/{usuario}/administrador', [UsuarioController::class, 'transferirAdministracion']);
         Route::post('socios/{socio}/cuenta', [SocioCuentaController::class, 'store']);
         Route::put('socios/{socio}/cuenta/estado', [SocioCuentaController::class, 'actualizarEstado']);
+        Route::put('socios/{socio}/cuenta/contrasena', [SocioCuentaController::class, 'restablecerContrasena']);
 
         Route::put('empresa', [EmpresaController::class, 'update']);
 

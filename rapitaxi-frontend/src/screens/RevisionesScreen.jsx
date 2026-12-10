@@ -5,6 +5,7 @@ import {
   X, Save, Plus, Calendar, CheckCircle, XCircle, Clock,
 } from 'lucide-react';
 import { API_URL } from '../apiConfig';
+import { apiClient } from '../lib/apiClient';
 import { showErrorToast, showSuccessToast } from '../utils/feedback';
 import { confirmDialog } from '../utils/confirmDialog';
 import { limitText } from '../utils/inputFormatters';
@@ -98,10 +99,7 @@ const RevisionesScreen = () => {
   // Los vehiculos alimentan el selector del formulario: no cambian al pasar
   // de pagina, asi que se piden una sola vez al entrar.
   useEffect(() => {
-    fetch(`${API_URL}/vehiculos?select=1`, {
-      headers: { Authorization: `Bearer ${localStorage.getItem('auth_token')}`, Accept: 'application/json' },
-    })
-      .then((r) => (r.ok ? r.json() : []))
+    apiClient.get('/vehiculos?select=1', { cacheMs: 60_000 })
       .then(setVehiculos)
       .catch(() => setVehiculos([]));
   }, []);

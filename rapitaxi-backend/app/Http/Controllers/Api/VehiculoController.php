@@ -137,7 +137,8 @@ class VehiculoController extends Controller
                 $q->whereRaw('LOWER(numero_vehiculo) LIKE ?', [$busqueda])
                     ->orWhereRaw('LOWER(placa) LIKE ?', [$busqueda])
                     ->orWhereRaw('LOWER(ramv) LIKE ?', [$busqueda])
-                    ->orWhereRaw('LOWER(marca) LIKE ?', [$busqueda]);
+                    ->orWhereRaw('LOWER(marca) LIKE ?', [$busqueda])
+                    ->orWhereHas('socio', fn ($socio) => $socio->whereRaw('LOWER(nombre) LIKE ?', [$busqueda]));
             });
         }
 

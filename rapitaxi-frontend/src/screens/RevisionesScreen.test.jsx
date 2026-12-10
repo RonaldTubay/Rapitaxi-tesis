@@ -14,6 +14,7 @@ afterEach(() => {
 it('envía la fecha de vencimiento al registrar una revisión aprobada', async () => {
   const peticiones = vi.fn(async (url, opciones = {}) => ({
     ok: true,
+    headers: { get: () => 'application/json' },
     json: async () => {
       if (opciones.method === 'POST') return { revision: { id: 7, fecha_revision: '2026-02-03' } };
       if (url.includes('/vehiculos')) return [{ id: 1, numero_vehiculo: '012-01', placa: 'MBC-4650' }];

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import VehiculosScreen from './VehiculosScreen';
 import { AuthProvider } from '../features/auth/AuthContext';
+import { clearAuthToken, setAuthToken } from '../lib/apiClient';
 
 vi.mock('../utils/feedback', () => ({
   showErrorToast: vi.fn(),
@@ -19,10 +20,12 @@ const unidad = {
   estado_matricula: 'Vigente', estado_habilitacion: 'Vigente',
 };
 
-const respuesta = (data) => ({ ok: true, json: async () => data });
+const respuesta = (data) => ({
+  ok: true, headers: { get: () => 'application/json' }, json: async () => data,
+});
 
 beforeEach(() => {
-  localStorage.setItem('auth_token', 'token-de-prueba');
+  setAuthToken('token-de-prueba');
   globalThis.fetch = vi.fn(async (url, options) => {
     if (options?.method === 'PUT') return respuesta({ vehiculo: unidad });
     if (String(url).includes('/cupos?select=1')) return respuesta([]);
@@ -93,8 +96,51 @@ it('si un socio tiene varios cupos pide elegir cuál recibirá el vehículo', as
 
 afterEach(() => {
   cleanup();
+  clearAuthToken();
   localStorage.clear();
   vi.restoreAllMocks();
+});
+
+it('al paginar solo consulta la nueva página y conserva los catálogos', async () => {
+  globalThis.fetch = vi.fn(async (url) => {
+    const ruta = String(url);
+    if (ruta.includes('/socios?select=1')) return respuesta([{ id: 3, nombre: 'Ana' }]);
+    if (ruta.includes('/cupos?select=1')) return respuesta([]);
+    const pagina = Number(new URL(ruta).searchParams.get('page'));
+    return respuesta({ data: [unidad], current_page: pagina, last_page: 2, total: 26, from: pagina, to: pagina, per_page: 25 });
+  });
+
+  render(<MemoryRouter><AuthProvider><VehiculosScreen /></AuthProvider></MemoryRouter>);
+  const siguiente = await screen.findByRole('button', { name: /Siguiente/ });
+  expect(siguiente.disabled).toBe(false);
+  fireEvent.click(siguiente);
+  await screen.findByText('Página 2 de 2');
+  await waitFor(() => expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(
+    expect.arrayContaining([expect.stringContaining('/vehiculos?page=2')]),
+  ));
+  expect(fetch.mock.calls.filter(([url]) => String(url).includes('/socios?select=1'))).toHaveLength(1);
+  expect(fetch.mock.calls.filter(([url]) => String(url).includes('/cupos?select=1'))).toHaveLength(1);
+});
+
+it('busca en el servidor despues de escribir y vuelve a la primera pagina', async () => {
+  vi.useFakeTimers();
+  try {
+    render(<MemoryRouter><AuthProvider><VehiculosScreen /></AuthProvider></MemoryRouter>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const consultas = () => fetch.mock.calls.filter(([url]) => String(url).includes('/vehiculos?'));
+    expect(consultas()).toHaveLength(1);
+
+    fireEvent.change(screen.getByPlaceholderText('Buscar unidad, placa o socio...'), { target: { value: 'Lu' } });
+    fireEvent.change(screen.getByPlaceholderText('Buscar unidad, placa o socio...'), { target: { value: 'Luis' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(399); });
+    expect(consultas()).toHaveLength(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(consultas()).toHaveLength(2);
+    expect(consultas()[1][0]).toContain('page=1');
+    expect(consultas()[1][0]).toContain('search=Luis');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe('papeles del vehículo', () => {

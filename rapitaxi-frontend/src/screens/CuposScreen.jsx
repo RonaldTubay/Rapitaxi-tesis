@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRightLeft, CarFront, History, Plus, X } from 'lucide-react';
 import { apiClient, ApiError } from '../lib/apiClient';
@@ -18,6 +18,8 @@ const CuposScreen = () => {
   const [pagina, setPagina] = useState(1);
   const [porPagina, setPorPagina] = useState(25);
   const [busqueda, setBusqueda] = useState('');
+  const [busquedaDebounced, setBusquedaDebounced] = useState('');
+  const solicitudCupos = useRef(0);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [modal, setModal] = useState(null);
@@ -28,27 +30,36 @@ const CuposScreen = () => {
   const [actas, setActas] = useState([]);
   const [historial, setHistorial] = useState([]);
 
-  const cargar = useCallback(async () => {
+  const cargar = useCallback(async (sigueVigente = () => true) => {
+    const solicitud = ++solicitudCupos.current;
+    setCargando(true);
     try {
       const params = new URLSearchParams({ page: String(pagina), per_page: String(porPagina) });
-      if (busqueda.trim()) params.set('search', busqueda.trim());
-      const { data, ...paginacion } = await apiClient.get(`/cupos?${params}`);
+      if (busquedaDebounced.trim()) params.set('search', busquedaDebounced.trim());
+      const { data, ...paginacion } = await apiClient.get(`/cupos?${params}`, { cacheMs: 10_000 });
+      if (solicitud !== solicitudCupos.current || !sigueVigente()) return;
       setCupos(data);
       setMeta(paginacion);
       setError('');
     } catch (err) {
-      setError(mensajeError(err));
+      if (solicitud === solicitudCupos.current && sigueVigente()) setError(mensajeError(err));
     } finally {
-      setCargando(false);
+      if (solicitud === solicitudCupos.current && sigueVigente()) setCargando(false);
     }
-  }, [pagina, porPagina, busqueda]);
+  }, [pagina, porPagina, busquedaDebounced]);
 
   useEffect(() => {
-    const tarea = setTimeout(cargar, 0);
+    const tarea = setTimeout(() => setBusquedaDebounced(busqueda), busqueda ? 400 : 0);
     return () => clearTimeout(tarea);
+  }, [busqueda]);
+
+  useEffect(() => {
+    let vigente = true;
+    const tarea = setTimeout(() => cargar(() => vigente), 0);
+    return () => { vigente = false; clearTimeout(tarea); };
   }, [cargar]);
   useEffect(() => {
-    apiClient.get('/socios?select=1').then(setSocios).catch(() => setError('No se pudo cargar la lista de socios.'));
+    apiClient.get('/socios?select=1', { cacheMs: 60_000 }).then(setSocios).catch(() => setError('No se pudo cargar la lista de socios.'));
   }, []);
 
   const abrirNuevo = () => {
@@ -133,7 +144,7 @@ const CuposScreen = () => {
           <Plus className="h-5 w-5" /> Nuevo cupo
         </button>
       </div>
-      <input aria-label="Buscar cupo o socio" value={busqueda} onChange={(e) => { setCargando(true); setBusqueda(e.target.value); setPagina(1); }}
+      <input aria-label="Buscar cupo o socio" value={busqueda} onChange={(e) => { ++solicitudCupos.current; setCargando(true); setBusqueda(e.target.value); setPagina(1); }}
         placeholder="Buscar cupo o socio..." className="mb-5 w-full max-w-sm rounded-xl border border-slate-200 bg-white px-4 py-3" />
       {error && <p className="mb-4 rounded-xl bg-red-50 p-3 text-red-700">{error}</p>}
       <div className="overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">

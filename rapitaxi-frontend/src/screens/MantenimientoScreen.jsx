@@ -124,7 +124,7 @@ const MantenimientoScreen = () => {
     const headers = { Authorization: `Bearer ${localStorage.getItem('auth_token')}`, Accept: 'application/json' };
 
     Promise.all([
-      fetch(`${API_URL}/vehiculos?select=1`, { headers }).then((r) => (r.ok ? r.json() : [])),
+      apiClient.get('/vehiculos?select=1', { cacheMs: 60_000 }),
       fetch(`${API_URL}/mantenimientos?revision=Pendiente&per_page=100`, { headers }).then((r) => (r.ok ? r.json() : null)),
     ])
       .then(([listaVehiculos, pendientes]) => {

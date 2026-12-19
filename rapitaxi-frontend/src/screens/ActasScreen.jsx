@@ -164,7 +164,7 @@ const ActasScreen = () => {
               <tr className="bg-slate-100 print:bg-gray-200">
                 <th className="border border-slate-900 p-2 text-center uppercase">N° Vehi</th>
                 <th className="border border-slate-900 p-2 text-center uppercase">Placa o RAMV</th>
-                <th className="border border-slate-900 p-2 text-left uppercase">Nombre Accionista</th>
+                <th className="border border-slate-900 p-2 text-left uppercase">Nombre de socio</th>
                 <th className="border border-slate-900 p-2 text-center uppercase">Año Model</th>
                 <th className="border border-slate-900 p-2 text-center uppercase">Ult. Revision</th>
                 <th className="border border-slate-900 p-2 text-center uppercase">Resol. Traspaso</th>

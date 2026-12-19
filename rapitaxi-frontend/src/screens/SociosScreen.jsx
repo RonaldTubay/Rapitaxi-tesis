@@ -423,7 +423,7 @@ const SociosScreen = () => {
       <div className="flex flex-col md:flex-row md:items-center justify-between mb-8">
         <div>
           <h2 className="text-2xl sm:text-3xl font-bold text-slate-800">Gestión de Socios</h2>
-          <p className="text-slate-500 mt-1">Administra los accionistas, control de estados financieros y observaciones.</p>
+          <p className="text-slate-500 mt-1">Administra los socios, control de estados financieros y observaciones.</p>
         </div>
         
         <div className="mt-4 md:mt-0 flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
@@ -480,7 +480,7 @@ const SociosScreen = () => {
           <table className="w-full min-w-[760px] text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-100 text-slate-500 text-xs uppercase tracking-wider font-semibold">
-                <ColumnaOrdenable campo="nombre" orden={orden} onOrdenar={handleOrdenar}>Nombre Accionista</ColumnaOrdenable>
+                <ColumnaOrdenable campo="nombre" orden={orden} onOrdenar={handleOrdenar}>Nombre de socio</ColumnaOrdenable>
                 <ColumnaOrdenable campo="cedula" orden={orden} onOrdenar={handleOrdenar}>Cédula</ColumnaOrdenable>
                 <th className="p-4">Cupos</th>
                 <th className="p-4">Contacto</th>

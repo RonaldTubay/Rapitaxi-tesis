@@ -24,7 +24,7 @@ it('registra un cupo para un socio sin pedir datos de vehículo', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Nuevo cupo' }));
 
   fireEvent.change(container.querySelector('input[placeholder="012-44"]'), { target: { value: '012-44' } });
-  fireEvent.change(screen.getByLabelText('Socio titular'), { target: { value: '4' } });
+  fireEvent.change(screen.getByLabelText('Socio'), { target: { value: '4' } });
   fireEvent.click(screen.getByRole('button', { name: 'Guardar cupo' }));
 
   await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/cupos', {

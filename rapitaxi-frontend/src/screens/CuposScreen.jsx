@@ -138,7 +138,7 @@ const CuposScreen = () => {
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-bold text-slate-900">Cupos y puestos</h2>
-          <p className="text-sm text-slate-500">Registra el número y su socio titular aunque todavía no tenga vehículo.</p>
+          <p className="text-sm text-slate-500">Registra el número y su socio aunque todavía no tenga vehículo.</p>
         </div>
         <button onClick={abrirNuevo} className="flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 font-bold text-yellow-400">
           <Plus className="h-5 w-5" /> Nuevo cupo
@@ -150,7 +150,7 @@ const CuposScreen = () => {
       <div className="overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">
         <table className="w-full min-w-[680px] text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>
-            <th className="p-4">Cupo</th><th className="p-4">Socio titular</th><th className="p-4">Vehículo</th><th className="p-4">Acciones</th>
+            <th className="p-4">Cupo</th><th className="p-4">Socio</th><th className="p-4">Vehículo</th><th className="p-4">Acciones</th>
           </tr></thead>
           <tbody>
             {cargando ? <tr><td colSpan="4" className="p-6 text-center">Cargando...</td></tr> : cupos.length === 0 ? (
@@ -182,7 +182,7 @@ const CuposScreen = () => {
             <label className="block text-sm font-semibold">Número de cupo
               <input value={nuevo.numero} onChange={(e) => setNuevo({ ...nuevo, numero: formatUnitNumber(e.target.value) })} required pattern="[0-9]{3}-[0-9]{2}" maxLength="6" placeholder="012-44" className="mt-1 w-full rounded-xl border p-3" />
             </label>
-            <label className="block text-sm font-semibold">Socio titular
+            <label className="block text-sm font-semibold">Socio
               <select value={nuevo.socio_id} onChange={(e) => setNuevo({ ...nuevo, socio_id: e.target.value })} required className="mt-1 w-full rounded-xl border p-3">
                 <option value="">Selecciona un socio</option>
                 {socios.map((socio) => <option key={socio.id} value={socio.id}>{socio.nombre} · {socio.cedula}</option>)}
@@ -194,7 +194,7 @@ const CuposScreen = () => {
             <button disabled={guardando} className="w-full rounded-xl bg-slate-900 p-3 font-bold text-yellow-400 disabled:opacity-50">Guardar cupo</button>
           </form>}
           {modal.tipo === 'traspaso' && <form onSubmit={guardarTraspaso} className="space-y-4">
-            <p className="text-sm">Titular actual: <strong>{modal.cupo.socio?.nombre}</strong></p>
+            <p className="text-sm">Socio actual: <strong>{modal.cupo.socio?.nombre}</strong></p>
             <label className="block text-sm font-semibold">Socio que recibe el cupo
               <select required value={traspaso.socio_nuevo_id} onChange={(e) => setTraspaso({ ...traspaso, socio_nuevo_id: e.target.value, expediente_id: '' })} className="mt-1 w-full rounded-xl border p-3">
                 <option value="">Selecciona un socio</option>

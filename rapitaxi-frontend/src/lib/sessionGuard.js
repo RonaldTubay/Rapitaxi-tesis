@@ -22,8 +22,8 @@ export const installSessionGuard = () => {
 
     if (response.status === 401 && esLlamadaApi && !esLogin && localStorage.getItem('auth_token')) {
       clearStoredSession();
-      if (window.location.pathname !== '/admin/login') {
-        window.location.assign('/admin/login');
+      if (window.location.pathname !== '/login') {
+        window.location.assign('/login');
       }
     }
 

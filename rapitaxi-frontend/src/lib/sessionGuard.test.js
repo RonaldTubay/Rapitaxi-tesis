@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 it('borra los datos del usuario anterior cuando una llamada directa recibe 401', async () => {
-  window.history.replaceState(null, '', '/admin/login');
+  window.history.replaceState(null, '', '/login');
   localStorage.setItem('auth_token', 'token-caducado');
   localStorage.setItem('auth_user', JSON.stringify({ name: 'Ana' }));
   sessionStorage.setItem('rapitaxi_cuadro_maestro', 'datos privados');

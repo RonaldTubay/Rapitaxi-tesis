@@ -18,7 +18,7 @@ const montar = () => render(
       <Route path="/admin" element={<ProtectedRoute allowedRoles={['admin']} />}>
         <Route index element={<p>Contenido privado</p>} />
       </Route>
-      <Route path="/admin/login" element={<p>Inicio de sesión</p>} />
+      <Route path="/login" element={<p>Inicio de sesión</p>} />
     </Routes>
   </MemoryRouter>,
 );

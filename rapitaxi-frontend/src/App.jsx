@@ -55,8 +55,9 @@ function App() {
         <Suspense fallback={<CargandoPantalla />}>
           <Routes>
             {/* Ruta pública */}
-            <Route path="/" element={<Navigate to="/admin/login" replace />} />
-            <Route path="/admin/login" element={<AdminLoginScreen />} />
+            <Route path="/" element={<Navigate to="/login" replace />} />
+            <Route path="/login" element={<AdminLoginScreen />} />
+            <Route path="/admin/login" element={<Navigate to="/login" replace />} />
             <Route path="/olvide-contrasena" element={<OlvideContrasenaScreen />} />
             <Route path="/restablecer" element={<RestablecerContrasenaScreen />} />
 

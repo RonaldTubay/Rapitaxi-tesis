@@ -17,7 +17,7 @@ const SessionIdleWatcher = () => {
 
   const handleIdle = useCallback(async () => {
     await logout();
-    navigate('/admin/login', { state: { reason: 'idle' } });
+    navigate('/login', { state: { reason: 'idle' } });
   }, [logout, navigate]);
 
   const { isWarning, reset } = useIdleTimer({

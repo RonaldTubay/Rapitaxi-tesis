@@ -53,7 +53,7 @@ const RestablecerContrasenaScreen = () => {
 
       setListo(true);
       showSuccessToast('Contraseña cambiada. Ya puedes iniciar sesión.');
-      setTimeout(() => navigate('/admin/login'), 2500);
+      setTimeout(() => navigate('/login'), 2500);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -149,7 +149,7 @@ const RestablecerContrasenaScreen = () => {
         )}
 
         <Link
-          to="/admin/login"
+          to="/login"
           className="mt-6 flex items-center justify-center text-sm font-semibold text-slate-400 hover:text-yellow-400"
         >
           <ArrowLeft className="mr-1.5 h-4 w-4" />

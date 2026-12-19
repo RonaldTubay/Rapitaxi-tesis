@@ -100,7 +100,7 @@ const MainLayout = () => {
 
   const handleLogout = async () => {
     await logout();
-    navigate('/admin/login');
+    navigate('/login');
   };
 
   const closeOnMobile = () => window.innerWidth < 768 && setIsSidebarOpen(false);

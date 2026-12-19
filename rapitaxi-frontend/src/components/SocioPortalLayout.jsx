@@ -48,7 +48,7 @@ const SocioPortalLayout = () => {
 
   const handleLogout = async () => {
     await logout();
-    navigate('/admin/login');
+    navigate('/login');
   };
 
   const hayVencidas = unidadesEnAlerta.some((u) => u.resumen === 'Vencido');

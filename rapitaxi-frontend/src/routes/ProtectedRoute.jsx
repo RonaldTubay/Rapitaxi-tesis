@@ -3,7 +3,7 @@ import { useAuth } from '../features/auth/AuthContext';
 import AccessDeniedScreen from './AccessDeniedScreen';
 
 /**
- * Guarda de rutas: si no hay sesion, redirige al login de admin.
+ * Guarda de rutas: si no hay sesion, redirige al inicio de sesion.
  * `allowedRoles` es opcional y permite reutilizar el mismo guard para
  * futuros portales (ej. socio) sin duplicar esta logica.
  */
@@ -12,7 +12,7 @@ const ProtectedRoute = ({ allowedRoles }) => {
 
   if (!isReady) return null;
 
-  if (!isAuthenticated) return <Navigate to="/admin/login" replace />;
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
 
   // Esta sí tiene sesión válida, solo que su rol no puede entrar aquí:
   // no lo mandamos al login (seria confuso), le explicamos por qué.

@@ -100,7 +100,7 @@ const OlvideContrasenaScreen = () => {
         )}
 
         <Link
-          to="/admin/login"
+          to="/login"
           className="mt-6 flex items-center justify-center text-sm font-semibold text-slate-400 hover:text-yellow-400"
         >
           <ArrowLeft className="mr-1.5 h-4 w-4" />

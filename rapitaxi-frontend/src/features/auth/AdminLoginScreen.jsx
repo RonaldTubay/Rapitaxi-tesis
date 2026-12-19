@@ -21,7 +21,7 @@ const loginRules = {
 };
 
 const features = [
-  { icon: Users, title: 'Gestión de Usuarios', description: 'Administra roles y permisos' },
+  { icon: Users, title: 'Expedientes digitales', description: 'Consulta la información según tu acceso' },
   { icon: CarFront, title: 'Control de Flota', description: 'Supervisa vehículos y socios' },
   { icon: BarChart3, title: 'Reportes en Tiempo Real', description: 'Métricas y estadísticas al instante' },
 ];
@@ -103,7 +103,7 @@ const AdminLoginScreen = () => {
               </div>
               <div>
                 <h1 className="text-2xl font-extrabold leading-none text-white">RapiTaxi</h1>
-                <p className="mt-1 text-[11px] font-semibold uppercase tracking-widest text-slate-400">Portal de Administración</p>
+                <p className="mt-1 text-[11px] font-semibold uppercase tracking-widest text-slate-400">Acceso al sistema</p>
               </div>
             </div>
 
@@ -170,7 +170,7 @@ const AdminLoginScreen = () => {
             <form onSubmit={handleSubmit} className="space-y-5" noValidate>
               <div>
                 <label className="mb-2 block text-sm font-semibold text-slate-300">
-                  Correo de Administrador
+                  Correo electrónico
                 </label>
                 <div className="relative">
                   <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">

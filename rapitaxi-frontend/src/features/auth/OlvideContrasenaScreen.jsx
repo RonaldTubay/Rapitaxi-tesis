@@ -35,7 +35,7 @@ const OlvideContrasenaScreen = () => {
     } catch (err) {
       setError(
         err instanceof ApiError
-          ? (err.data?.message || 'No se pudo enviar el enlace.')
+          ? (err.status >= 500 ? 'No pudimos enviar el enlace en este momento. Inténtalo de nuevo más tarde.' : (err.data?.message || 'No se pudo enviar el enlace.'))
           : 'Error al conectar con el servidor. Verifica que el backend este encendido.'
       );
     } finally {
